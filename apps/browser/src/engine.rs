@@ -20,6 +20,8 @@ const REDIRECT_C: &str = "http://127.0.0.3:8765/redirect-c.html";
 const REDIRECT_BLOCK: &str = "http://127.0.0.3:8765/redirect-block";
 const REDIRECT_FORBIDDEN: &str = "http://127.0.0.4:8765/redirect-forbidden";
 
+pub const TLS_INVALID: &str = "https://127.0.0.1:8767/tls-invalid.html";
+
 const HISTORY_A: &str = "http://127.0.0.1:8765/history.html";
 const HISTORY_B: &str = "http://127.0.0.2:8765/history.html";
 
@@ -131,7 +133,7 @@ impl Session {
         view.connect_enter_fullscreen(|_| true);
         view.connect_script_dialog(|_, _| true);
         view.connect_show_notification(|_, _| true);
-        if fixture.is_some() {
+        if fixture.is_some_and(|uri| uri != TLS_INVALID) {
             view.connect_load_failed_with_tls_errors(|_, _, _, _| true);
         }
         let Some(uri) = fixture else {
@@ -315,6 +317,21 @@ pub struct Measurement {
 impl Measurement {
     pub fn open(view: WebView, uri: String, filtered: bool) -> Self {
         let live = Rc::new(Cell::new(true));
+        if uri == TLS_INVALID {
+            let state = live.clone();
+            view.connect_load_failed_with_tls_errors(move |_, failed_uri, _, errors| {
+                if state.replace(false) {
+                    if failed_uri == TLS_INVALID
+                        && errors == gtk4::gio::TlsCertificateFlags::BAD_IDENTITY
+                    {
+                        println!("tls-bad-identity");
+                    } else {
+                        println!("tls-other-error");
+                    }
+                }
+                true
+            });
+        }
         let state = live.clone();
         let redirect = uri == REDIRECT_A;
         view.connect_load_failed(move |_, _, failed_uri, _| {

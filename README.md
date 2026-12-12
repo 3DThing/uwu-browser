@@ -61,6 +61,7 @@ scripts/lab gtk4 isolation-redirect # межсайтовые редиректы
 scripts/lab gtk4 isolation-session # разделение данных двух временных сессий
 scripts/lab gtk4 isolation-storage # IndexedDB и CacheStorage
 scripts/lab gtk4 isolation-dns # наблюдение DNS-кэша двух сессий
+scripts/lab gtk4 isolation-tls # TLS 1.2 и неверный сертификат (openssl)
 scripts/lab gtk4 privacy
 scripts/lab gtk3
 scripts/lab gtk3 probe
@@ -86,6 +87,7 @@ python3 scripts/test_analyze_isolation.py
 python3 scripts/test_session_evidence.py
 python3 scripts/test_storage_evidence.py
 PYTHONPATH=apps/browser/benchmarks:scripts python3 scripts/test_dns.py
+PYTHONPATH=apps/browser/benchmarks:scripts python3 scripts/test_tls.py
 scripts/analyze-isolation probe docs/results/gtk4-probe.jsonl
 scripts/analyze-isolation isolation docs/results/isolation.jsonl
 ~~~

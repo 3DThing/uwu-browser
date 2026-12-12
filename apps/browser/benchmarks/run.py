@@ -5,11 +5,11 @@ from urllib.parse import parse_qs, urlsplit
 
 engine = sys.argv[1]
 mode = sys.argv[2] if len(sys.argv)>2 else "quick"
-assert mode in ("quick","probe","full","privacy","manual","isolation","isolation-shared","isolation-history","isolation-service","isolation-psl","isolation-redirect","isolation-session","isolation-storage","isolation-dns","local")
+assert mode in ("quick","probe","full","privacy","manual","isolation","isolation-shared","isolation-history","isolation-service","isolation-psl","isolation-redirect","isolation-session","isolation-storage","isolation-dns","isolation-tls","local")
 interfaces = [line.split(":")[0].strip() for line in Path("/proc/net/dev").read_text().splitlines()[2:]]
 if interfaces != ["lo"]:
     raise SystemExit("Expected an isolated loopback namespace")
-if mode in ("isolation-history", "isolation-service", "isolation-psl", "isolation-redirect", "isolation-session", "isolation-storage", "isolation-dns") and engine != "gtk4":
+if mode in ("isolation-history", "isolation-service", "isolation-psl", "isolation-redirect", "isolation-session", "isolation-storage", "isolation-dns", "isolation-tls") and engine != "gtk4":
     raise SystemExit(f"Use scripts/lab gtk4 {mode}")
 history_events = queue.Queue()
 history_marks = {}
@@ -312,8 +312,18 @@ if mode == "isolation-dns":
         raise SystemExit(f"DNS fixture cannot bind isolated UDP port 53: {error}") from error
     threading.Thread(target=resolver.serve_forever, daemon=True).start()
 
-server=http.server.ThreadingHTTPServer(("127.0.0.1" if local else "0.0.0.0",8765),Handler)
-threading.Thread(target=server.serve_forever,daemon=True).start()
+if mode == "isolation-tls":
+    from tls_fixture import certificates, Server, PHASES as tls_phases
+    tls_events = queue.Queue()
+    tls_root = "/tmp/tls-fixture"
+    certificates(tls_root)
+    tls_server = Server(tls_root, 8766, tls_events)
+    tls_invalid_server = Server(tls_root, 8767, tls_events, invalid=True)
+    for tls_endpoint in (tls_server, tls_invalid_server):
+        threading.Thread(target=tls_endpoint.serve_forever, daemon=True).start()
+else:
+    server=http.server.ThreadingHTTPServer(("127.0.0.1" if local else "0.0.0.0",8765),Handler)
+    threading.Thread(target=server.serve_forever,daemon=True).start()
 
 def snapshot():
     tree={}
@@ -410,6 +420,29 @@ try:
             assert hits["/blocked"].is_set()==(cmd==b"u")
             print(json.dumps({path:hit.is_set() for path,hit in hits.items()}))
             expect(b"closed",b"c")
+    elif mode=="isolation-tls":
+        for cmd, phase in zip(b"67890", tls_phases):
+            expect(b"loaded", bytes([cmd]))
+            try:
+                row = tls_events.get(timeout=10)
+            except queue.Empty as error:
+                raise TimeoutError(f"Trusted TLS observation: {phase}") from error
+            if row["phase"] != phase:
+                raise RuntimeError(f"Unexpected TLS phase: {row['phase']}")
+            print(json.dumps(dict(scenario=mode, **row)))
+        expect(b"closed", b"c")
+        app.stdin.write(b"t")
+        if not select.select([app.stdout], [], [], 25)[0]:
+            raise TimeoutError("invalid TLS certificate")
+        certificate = app.stdout.readline().strip()
+        results = {b"tls-bad-identity": "bad-identity", b"tls-other-error": "other-error",
+                   b"loaded": "loaded"}
+        if certificate not in results:
+            raise RuntimeError(f"Unexpected TLS result: {certificate!r}")
+        expect(b"closed", b"c")
+        print(json.dumps(dict(scenario=mode, completed=True,
+                              certificate_result=results[certificate],
+                              invalid_request=tls_invalid_server.invalid_request.is_set())))
     elif mode=="isolation-dns":
         for cmd, phase in zip(b"12345", dns_phases):
             before = resolver.count()

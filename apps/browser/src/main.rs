@@ -146,6 +146,37 @@ fn main() {
                     stack.set_visible_child(&view);
                     views.push(engine::Measurement::open(view, uri, false));
                 }
+                b'6'..=b'9' | b'0' | b't'
+                    if views.len() < 5 && (cmd[0] != b't' || views.is_empty()) =>
+                {
+                    let phase = match cmd[0] {
+                        b'6' => "a-first",
+                        b'7' => "a-repeat",
+                        b'8' => "b-first",
+                        b'9' => "b-repeat",
+                        _ => "a-final",
+                    };
+                    let profile = if matches!(cmd[0], b'8' | b'9') {
+                        &mut second_session
+                    } else {
+                        &mut session
+                    };
+                    let uri = if cmd[0] == b't' {
+                        engine::TLS_INVALID.into()
+                    } else {
+                        format!("https://127.0.0.1:8766/tls.html?phase={phase}")
+                    };
+                    let Some(view) = profile
+                        .get_or_insert_with(engine::Session::ephemeral)
+                        .create(&uri, Some(true))
+                    else {
+                        println!("unavailable");
+                        return glib::ControlFlow::Continue;
+                    };
+                    stack.add_child(&view);
+                    stack.set_visible_child(&view);
+                    views.push(engine::Measurement::open(view, uri, false));
+                }
                 b'n' | b'b' | b'g' => {
                     if !views
                         .last()

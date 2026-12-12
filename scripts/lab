@@ -29,6 +29,19 @@ case ${1:-} in
  *) exit 2;;
 esac
 command=(python3 -u run.py "$@")
+if [[ ${2:-} == isolation-tls ]]; then
+    [[ $# == 2 && $1 == gtk4 ]] || exit 2
+    # The CA is generated inside the isolated /tmp before WebKit starts.
+    # No system trust modification and no certificate-verification exception.
+    extra+=(--dir /etc/ssl/certs
+        --dir /etc/ca-certificates/trust-source/anchors
+        --dir /etc/ca-certificates/extracted
+        --symlink /tmp/tls-fixture/ca.pem /etc/ca-certificates/trust-source/anchors/uwu-e0.pem
+        --symlink /tmp/tls-fixture/ca.pem /etc/ssl/certs/ca-certificates.crt
+        --symlink /tmp/tls-fixture/ca.pem /etc/ssl/cert.pem
+        --symlink /tmp/tls-fixture/ca.pem /etc/ca-certificates/extracted/tls-ca-bundle.pem
+        --setenv SSL_CERT_FILE /etc/ssl/certs/ca-certificates.crt)
+fi
 if [[ ${2:-} == isolation-dns ]]; then
     [[ $# == 2 && $1 == gtk4 ]] || exit 2
     # DNS configuration is synthetic and visible only inside bwrap.
