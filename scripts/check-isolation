@@ -1,0 +1,49 @@
+#!/bin/bash
+# Run exactly one explicitly selected isolated scenario and preserve its evidence.
+set -euo pipefail
+if [[ $# != 2 ]]; then
+    echo "Usage: scripts/check-isolation SCENARIO NEW_OUTPUT_DIRECTORY" >&2
+    exit 2
+fi
+scenario=$1
+case "$scenario" in
+    probe|isolation|isolation-shared|isolation-history|isolation-service|isolation-psl|isolation-redirect|isolation-session|isolation-storage|isolation-dns|isolation-tls|isolation-ipc) ;;
+    *) echo "Unsupported isolated scenario" >&2; exit 2 ;;
+esac
+mkdir -- "$2"
+out=$(cd -- "$2" && pwd -P)
+cd "$(dirname "$0")/.."
+if scripts/lab gtk4 "$scenario" >"$out/stdout.log" 2>"$out/stderr.log"; then
+    rc=0
+else
+    rc=$?
+fi
+printf '%s\n' "$rc" >"$out/exit-code"
+if ! python3 - "$out" <<'PY'
+import json
+from pathlib import Path
+import sys
+root = Path(sys.argv[1])
+with (root / "results.jsonl").open("w") as output:
+    for line in (root / "stdout.log").read_text().splitlines():
+        if line.lstrip().startswith("{"):
+            row = json.loads(line)
+            if not isinstance(row, dict):
+                raise ValueError("expected JSON object")
+            output.write(json.dumps(row) + "\n")
+PY
+then
+    printf '{"status":"UNKNOWN","reason":"invalid JSONL"}\n' | tee "$out/report.json"
+    exit 2
+fi
+if [[ $rc != 0 ]]; then
+    printf '{"status":"UNKNOWN","reason":"lab failed; see exit-code and stderr.log"}\n' | tee "$out/report.json"
+    exit 2
+fi
+if scripts/analyze-isolation "$scenario" "$out/results.jsonl" >"$out/report.json"; then
+    rc=0
+else
+    rc=$?
+fi
+cat "$out/report.json"
+exit "$rc"

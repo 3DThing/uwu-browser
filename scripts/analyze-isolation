@@ -46,6 +46,13 @@ def analyze(rows, scenario):
     if scenario == "isolation-tls":
         from tls_evidence import classify
         return classify(rows)
+    if scenario == "isolation-ipc":
+        import importlib.util
+        path = Path(__file__).resolve().parent.parent / "apps/browser/benchmarks/ipc_evidence.py"
+        spec = importlib.util.spec_from_file_location("ipc_evidence", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.classify(rows)
     require(isinstance(rows, list) and all(isinstance(row, dict) for row in rows),
             "expected JSON objects")
     raw = [row for row in rows if "role" in row]
@@ -178,7 +185,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scenario", choices=("probe", "isolation", "isolation-shared",
                                             "isolation-history", "isolation-service", "isolation-psl",
-                                            "isolation-redirect", "isolation-session", "isolation-storage", "isolation-dns", "isolation-tls"))
+                                            "isolation-redirect", "isolation-session", "isolation-storage", "isolation-dns", "isolation-tls", "isolation-ipc"))
     parser.add_argument("file", type=Path)
     args = parser.parse_args()
     try:

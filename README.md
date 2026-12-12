@@ -62,6 +62,7 @@ scripts/lab gtk4 isolation-session # разделение данных двух 
 scripts/lab gtk4 isolation-storage # IndexedDB и CacheStorage
 scripts/lab gtk4 isolation-dns # наблюдение DNS-кэша двух сессий
 scripts/lab gtk4 isolation-tls # TLS 1.2 и неверный сертификат (openssl)
+scripts/lab gtk4 isolation-ipc # категории ресурсов и baseline процессов
 scripts/lab gtk4 privacy
 scripts/lab gtk3
 scripts/lab gtk3 probe
@@ -88,8 +89,11 @@ python3 scripts/test_session_evidence.py
 python3 scripts/test_storage_evidence.py
 PYTHONPATH=apps/browser/benchmarks:scripts python3 scripts/test_dns.py
 PYTHONPATH=apps/browser/benchmarks:scripts python3 scripts/test_tls.py
+PYTHONPATH=apps/browser/benchmarks python3 scripts/test_ipc_evidence.py
 scripts/analyze-isolation probe docs/results/gtk4-probe.jsonl
 scripts/analyze-isolation isolation docs/results/isolation.jsonl
 ~~~
 
 PASS — раздельные CPU-метки в одном опыте, FAIL — общая метка, UNKNOWN — недостаточно доказательств. Исторические файлы используют только PID, новый формат включает время запуска. Результат не закрывает ISO-01. Для новых отчётов см. [методику](apps/browser/benchmarks/README.md).
+
+Для одного выбранного прогона после сборки: `mkdir -p target; scripts/check-isolation isolation-ipc target/ipc-run-1`. Обёртка сохраняет сырые журналы и отчёт, не запускает серию. PASS инвентаризации не подтверждает защищённость внутреннего IPC.

@@ -5,11 +5,11 @@ from urllib.parse import parse_qs, urlsplit
 
 engine = sys.argv[1]
 mode = sys.argv[2] if len(sys.argv)>2 else "quick"
-assert mode in ("quick","probe","full","privacy","manual","isolation","isolation-shared","isolation-history","isolation-service","isolation-psl","isolation-redirect","isolation-session","isolation-storage","isolation-dns","isolation-tls","local")
+assert mode in ("quick","probe","full","privacy","manual","isolation","isolation-shared","isolation-history","isolation-service","isolation-psl","isolation-redirect","isolation-session","isolation-storage","isolation-dns","isolation-tls","isolation-ipc","local")
 interfaces = [line.split(":")[0].strip() for line in Path("/proc/net/dev").read_text().splitlines()[2:]]
 if interfaces != ["lo"]:
     raise SystemExit("Expected an isolated loopback namespace")
-if mode in ("isolation-history", "isolation-service", "isolation-psl", "isolation-redirect", "isolation-session", "isolation-storage", "isolation-dns", "isolation-tls") and engine != "gtk4":
+if mode in ("isolation-history", "isolation-service", "isolation-psl", "isolation-redirect", "isolation-session", "isolation-storage", "isolation-dns", "isolation-tls", "isolation-ipc") and engine != "gtk4":
     raise SystemExit(f"Use scripts/lab gtk4 {mode}")
 history_events = queue.Queue()
 history_marks = {}
@@ -538,6 +538,14 @@ try:
                               bfcache_back=visits[2]=="restored",
                               bfcache_forward=visits[3]=="restored")))
         expect(b"closed",b"c")
+    elif mode=="isolation-ipc":
+        from ipc_evidence import inventory
+        # The article has no marker output; enable experimental SiteIsolation.
+        expect(b"loaded", b"w")
+        print(json.dumps(dict(scenario=mode, phase="active", processes=inventory(app.pid))))
+        expect(b"closed", b"c")
+        print(json.dumps(dict(scenario=mode, phase="closed", processes=inventory(app.pid))))
+        print(json.dumps(dict(scenario=mode, completed=True)))
     elif mode in ("probe","isolation","isolation-shared"):
         assert mode=="probe" or engine=="gtk4"
         if not chrome: expect(b"loaded",b"i" if mode!="probe" else b"p")

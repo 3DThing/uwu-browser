@@ -57,11 +57,11 @@ fn main() {
                 cmd[0] = b'q'
             }
             match cmd[0] {
-                b'a' | b'i' | b'p' | b'f' | b'u' | b'h' | b's' | b'd' | b'j'
+                b'a' | b'i' | b'p' | b'f' | b'u' | b'h' | b's' | b'd' | b'j' | b'w'
                     if views.len() < 5 && (!matches!(cmd[0], b'h' | b'd' | b'j') || views.is_empty()) =>
                 {
                     let probe = match cmd[0] {
-                        b'i' | b'h' | b's' | b'd' | b'j' => Some(true),
+                        b'i' | b'h' | b's' | b'd' | b'j' | b'w' => Some(true),
                         b'p' => Some(false),
                         _ => None,
                     };
