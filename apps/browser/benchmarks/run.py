@@ -3,8 +3,10 @@ from pathlib import Path
 
 engine = sys.argv[1]
 mode = sys.argv[2] if len(sys.argv)>2 else "quick"
-assert mode in ("quick","probe","full","privacy","manual","isolation")
-assert set(os.listdir("/sys/class/net")) == {"lo"} or len(Path("/proc/net/dev").read_text().splitlines())==3
+assert mode in ("quick","probe","full","privacy","manual","isolation","local")
+interfaces = [line.split(":")[0].strip() for line in Path("/proc/net/dev").read_text().splitlines()[2:]]
+if interfaces != ["lo"]:
+    raise SystemExit("Expected an isolated loopback namespace")
 confirmed = threading.Event()
 hits = {path:threading.Event() for path in ("/blocked","/marker","/denied","/granted")}
 files = {"/"+p.name:p.read_bytes() for p in Path(".").iterdir()
@@ -17,6 +19,19 @@ with wave.open(audio,"wb") as w:
     w.setparams((1,1,8000,0,"NONE",""))
     w.writeframes(bytes(int(128+30*math.sin(i*math.pi*.11)) for i in range(8000)))
 files["/tone.wav"]=audio.getvalue()
+
+local = mode == "local"
+if local:
+    if engine != "gtk4":
+        raise SystemExit("Use scripts/lab gtk4 local")
+    import base64, hashlib
+    files = {path: files[path] for path in ("/article.html", "/form.html", "/media.html", "/tone.wav")}
+
+    def article_hash(tag):
+        data = files["/article.html"].split(b"<"+tag+b">", 1)[1].split(b"</"+tag+b">", 1)[0]
+        return "'sha256-" + base64.b64encode(hashlib.sha256(data).digest()).decode("ascii") + "'"
+
+    article_policy = f"script-src {article_hash(b'script')}; style-src {article_hash(b'style')}; "
 
 starts={}
 def renderer_ticks():
@@ -32,6 +47,8 @@ def renderer_ticks():
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self,*args): pass
     def do_GET(self):
+        if local and (self.headers.get("Host")!="127.0.0.1:8765" or self.path not in files):
+            return self.send_error(404)
         if self.path.startswith(("/start/","/end/")):
             role=self.path.split("/")[-1]
             ticks=renderer_ticks()
@@ -47,12 +64,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         body=files[self.path]
         self.send_response(200)
         self.send_header("Content-Type",{"/pulse.js":"text/javascript","/worker.js":"text/javascript","/tone.wav":"audio/wav"}.get(self.path,"text/html; charset=utf-8"))
+        if local:
+            self.send_header("Content-Security-Policy",
+                "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; "
+                + {"/article.html": article_policy + "img-src data:", "/media.html": "media-src 'self'"}.get(self.path,""))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Cache-Control","no-store")
         self.send_header("Content-Length",str(len(body)))
         self.end_headers()
         self.wfile.write(body)
 
-server=http.server.ThreadingHTTPServer(("0.0.0.0",8765),Handler)
+server=http.server.ThreadingHTTPServer(("127.0.0.1" if local else "0.0.0.0",8765),Handler)
 threading.Thread(target=server.serve_forever,daemon=True).start()
 
 def snapshot():
@@ -113,6 +136,9 @@ if chrome:
     assert mode=="probe"
     args+=["--ozone-platform=wayland","--user-data-dir=/tmp/user/test","--no-first-run",
            "--disable-background-networking","--site-per-process","http://127.0.0.1:8765/probe.html"]
+if local:
+    raise SystemExit(subprocess.call(args, stdin=subprocess.DEVNULL,
+                                     env={**os.environ,"UWU_LAB_MODE":"local"}))
 app=subprocess.Popen(args,stdin=subprocess.PIPE,stdout=subprocess.PIPE,bufsize=0)
 try:
     if not chrome: expect(b"home")
