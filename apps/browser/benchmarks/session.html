@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Session isolation fixture</title>
+<h1>Session isolation fixture</h1>
+<script>
+(async () => {
+  const phase = new URLSearchParams(location.search).get("phase");
+  if (!["a-seed", "a-read", "b-seed", "b-read", "a-final"].includes(phase) ||
+      location.origin !== "http://127.0.0.1:8765") return;
+  const classify = value => value === null ? "empty" :
+    ["a", "b"].includes(value) ? value : "other";
+  const cookieValues = document.cookie.split(";").map(v => v.trim())
+    .filter(v => v.startsWith("uwu_session=")).map(v => v.slice("uwu_session=".length));
+  const cookie = cookieValues.length > 1 ? "other" : classify(cookieValues[0] ?? null);
+  const storage = classify(localStorage.getItem("uwu_session"));
+  const read = async (path, cache) => {
+    const response = await fetch(path, {cache, credentials: "same-origin"});
+    if (!response.ok) throw new Error("Fixture request failed");
+    return response.text();
+  };
+  const http_cookie = await read("/session-cookie", "no-store");
+  const cache_token = await read("/session-cache", "force-cache");
+  if (phase.endsWith("-seed")) {
+    const marker = phase[0];
+    document.cookie = "uwu_session=" + marker + "; SameSite=Strict; Path=/";
+    localStorage.setItem("uwu_session", marker);
+  }
+  const query = new URLSearchParams({phase, cookie, storage, http_cookie, cache_token});
+  await read("/session-report?" + query, "no-store");
+})().catch(error => console.error("Session fixture:", error));
+</script>

@@ -1,14 +1,15 @@
 import http.server, threading, time, subprocess, sys, os, select, json, io, wave, math
 from pathlib import Path
 import queue
+from urllib.parse import parse_qs, urlsplit
 
 engine = sys.argv[1]
 mode = sys.argv[2] if len(sys.argv)>2 else "quick"
-assert mode in ("quick","probe","full","privacy","manual","isolation","isolation-shared","isolation-history","isolation-service","isolation-psl","isolation-redirect","local")
+assert mode in ("quick","probe","full","privacy","manual","isolation","isolation-shared","isolation-history","isolation-service","isolation-psl","isolation-redirect","isolation-session","local")
 interfaces = [line.split(":")[0].strip() for line in Path("/proc/net/dev").read_text().splitlines()[2:]]
 if interfaces != ["lo"]:
     raise SystemExit("Expected an isolated loopback namespace")
-if mode in ("isolation-history", "isolation-service", "isolation-psl", "isolation-redirect") and engine != "gtk4":
+if mode in ("isolation-history", "isolation-service", "isolation-psl", "isolation-redirect", "isolation-session") and engine != "gtk4":
     raise SystemExit(f"Use scripts/lab gtk4 {mode}")
 history_events = queue.Queue()
 history_marks = {}
@@ -36,6 +37,20 @@ redirect_documents = {
     ("127.0.0.1:8765", "/redirect-a.html"): "a",
     ("127.0.0.3:8765", "/redirect-c.html"): "c",
 }
+session_phases = ("a-seed", "a-read", "b-seed", "b-read", "a-final")
+session_events = queue.Queue()
+session_lock = threading.Lock()
+session_hits = 0
+
+
+def cookie_value(header):
+    values = [part.strip().partition("=")[2] for part in header.split(";")
+              if part.strip().partition("=")[0] == "uwu_session"]
+    if not values:
+        return "empty"
+    return values[0] if len(values) == 1 and values[0] in ("a", "b") else "other"
+
+
 confirmed = threading.Event()
 shared_error = threading.Event()
 hits = {path:threading.Event() for path in ("/blocked","/marker","/denied","/granted")}
@@ -82,7 +97,51 @@ def renderer_ticks():
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self,*args): pass
+    def session_response(self, body, cache="no-store", mime="text/plain"):
+        body = body.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", mime)
+        self.send_header("Cache-Control", cache)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def session_get(self):
+        global session_hits
+        if self.headers.get("Host") != "127.0.0.1:8765":
+            return self.send_error(404)
+        parts = urlsplit(self.path)
+        query = parse_qs(parts.query, keep_blank_values=True)
+        if parts.path == "/session.html" and set(query) == {"phase"}:
+            if len(query["phase"]) == 1 and query["phase"][0] in session_phases:
+                return self.session_response(files["/session.html"].decode("utf-8"),
+                                             mime="text/html; charset=utf-8")
+        if parts.path == "/session-cookie" and not query:
+            return self.session_response(cookie_value(self.headers.get("Cookie", "")))
+        if parts.path == "/session-cache" and not query:
+            with session_lock:
+                session_hits += 1
+                token = session_hits
+            return self.session_response(str(token), "private, max-age=600")
+        if parts.path == "/session-report":
+            keys = {"phase", "cookie", "http_cookie", "storage", "cache_token"}
+            if set(query) == keys and all(len(v) == 1 for v in query.values()):
+                row = {key: values[0] for key, values in query.items()}
+                if (row["phase"] in session_phases and
+                        all(row[key] in ("empty", "a", "b", "other")
+                            for key in ("cookie", "http_cookie", "storage")) and
+                        row["cache_token"].isascii() and row["cache_token"].isdigit() and
+                        len(row["cache_token"]) <= 9):
+                    row["cache_token"] = int(row["cache_token"])
+                    with session_lock:
+                        row["network_hits"] = session_hits
+                    session_events.put(row)
+                    return self.session_response("ok")
+        return self.send_error(404)
+
     def do_GET(self):
+        if mode == "isolation-session":
+            return self.session_get()
         if local and (self.headers.get("Host")!="127.0.0.1:8765" or self.path not in files):
             return self.send_error(404)
         if mode == "isolation-redirect":
@@ -299,6 +358,18 @@ try:
             assert hits["/blocked"].is_set()==(cmd==b"u")
             print(json.dumps({path:hit.is_set() for path,hit in hits.items()}))
             expect(b"closed",b"c")
+    elif mode=="isolation-session":
+        for cmd, phase in zip((b"k", b"l", b"m", b"o", b"v"), session_phases):
+            expect(b"loaded", cmd)
+            try:
+                row = session_events.get(timeout=15)
+            except queue.Empty as error:
+                raise TimeoutError(f"session observation: {phase}") from error
+            if row["phase"] != phase:
+                raise RuntimeError(f"Unexpected session phase: {row['phase']}")
+            print(json.dumps(dict(scenario=mode, **row)))
+        expect(b"closed", b"c")
+        print(json.dumps(dict(scenario=mode, completed=True)))
     elif mode=="isolation-redirect":
         expect(b"redirect-blocked", b"j")
         expect(b"closed", b"c")

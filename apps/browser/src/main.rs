@@ -46,6 +46,7 @@ fn main() {
     println!("home");
     let mut views = Vec::<engine::Measurement>::new();
     let mut session = None;
+    let mut second_session = None;
     let quit = event_loop.clone();
     glib_unix::unix_fd_add_local(
         0,
@@ -86,6 +87,31 @@ fn main() {
                     stack.set_visible_child(&view);
                     views.push(engine::Measurement::open(view, uri, cmd[0] == b'f'));
                 }
+                b'k' | b'l' | b'm' | b'o' | b'v' if views.len() < 5 => {
+                    let phase = match cmd[0] {
+                        b'k' => "a-seed",
+                        b'l' => "a-read",
+                        b'm' => "b-seed",
+                        b'o' => "b-read",
+                        _ => "a-final",
+                    };
+                    let profile = if matches!(cmd[0], b'm' | b'o') {
+                        &mut second_session
+                    } else {
+                        &mut session
+                    };
+                    let uri = format!("http://127.0.0.1:8765/session.html?phase={phase}");
+                    let Some(view) = profile
+                        .get_or_insert_with(engine::Session::ephemeral)
+                        .create(&uri, Some(true))
+                    else {
+                        println!("unavailable");
+                        return glib::ControlFlow::Continue;
+                    };
+                    stack.add_child(&view);
+                    stack.set_visible_child(&view);
+                    views.push(engine::Measurement::open(view, uri, false));
+                }
                 b'n' | b'b' | b'g' => {
                     if !views
                         .last()
@@ -113,6 +139,7 @@ fn main() {
                         stack.remove(&v.view);
                     }
                     session = None;
+                    second_session = None;
                 }
                 b'x' => {
                     if let Some(view) = views.last() {
