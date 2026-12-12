@@ -3,6 +3,16 @@ use gtk4::glib;
 use std::{cell::Cell, rc::Rc};
 use webkit6::{PolicyDecisionType as Decision, WebView, prelude::*};
 
+pub const PSL_PARENT: &str = "http://a.uwu-alpha.test:8765/psl.html";
+const PSL_FRAMES: [&str; 6] = [
+    "http://b.uwu-alpha.test:8765/psl-frame.html",
+    "http://a.uwu-beta.test:8765/psl-frame.html",
+    "http://uwu-e0-a.co.uk:8765/psl-frame.html",
+    "http://uwu-e0-b.co.uk:8765/psl-frame.html",
+    "http://uwu-e0-a.github.io:8765/psl-frame.html",
+    "http://uwu-e0-b.github.io:8765/psl-frame.html",
+];
+
 const HISTORY_A: &str = "http://127.0.0.1:8765/history.html";
 const HISTORY_B: &str = "http://127.0.0.2:8765/history.html";
 
@@ -214,6 +224,9 @@ impl Policy {
                 .is_some_and(|uri| self.accepts(&uri, navigation))
     }
     fn accepts(&self, uri: &str, navigation: bool) -> bool {
+        if self.probe && self.document == PSL_PARENT && PSL_FRAMES.contains(&uri) {
+            return self.started.get();
+        }
         // Only the history probe permits repeated visits to its two exact fixtures.
         if self.probe && self.document == HISTORY_A {
             return match uri {
@@ -327,6 +340,29 @@ impl Measurement {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn psl_probe_allows_only_exact_fixture_frames() {
+        let p = Policy::new(PSL_PARENT, true);
+        assert!(!p.accepts(PSL_FRAMES[0], true));
+        assert!(p.accepts(PSL_PARENT, true));
+        for uri in PSL_FRAMES {
+            assert!(p.accepts(uri, true));
+            assert!(p.accepts(uri, false));
+        }
+        for uri in [
+            "http://b.uwu-alpha.test:8765/psl-frame.html?extra",
+            "https://b.uwu-alpha.test:8765/psl-frame.html",
+            "http://uwu-e0-c.github.io:8765/psl-frame.html",
+            "http://127.0.0.2:8765/frame",
+        ] {
+            assert!(!p.accepts(uri, true));
+            assert!(!p.accepts(uri, false));
+        }
+        let ordinary = Policy::new(PSL_PARENT, false);
+        assert!(ordinary.accepts(PSL_PARENT, true));
+        assert!(!ordinary.accepts(PSL_FRAMES[0], true));
+    }
+
     #[test]
     fn service_probe_allows_only_its_document() {
         for doc in [

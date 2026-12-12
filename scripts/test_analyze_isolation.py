@@ -45,6 +45,13 @@ def service(same=False):
     return rows + [dict(scenario="isolation-service", completed=True)]
 
 
+def psl():
+    roles = ("sibling", "independent", "public-a", "public-b", "private-a", "private-b", "parent")
+    pids = ("10@100", "20@100", "30@100", "40@100", "50@100", "60@100", "10@100")
+    return [mark("psl-" + role, pid) for role, pid in zip(roles, pids)] + [
+        dict(scenario="isolation-psl", completed=True, dom_isolated=True)]
+
+
 class AnalyzeTests(unittest.TestCase):
     def status(self, rows, scenario):
         return analyzer.report(rows, scenario)["status"]
@@ -72,6 +79,24 @@ class AnalyzeTests(unittest.TestCase):
         self.assertEqual(self.status(service(), "isolation-service"), "PASS")
         self.assertEqual(self.status(service(same=True), "isolation-service"), "FAIL")
         self.assertEqual(self.status(service()[:-1], "isolation-service"), "UNKNOWN")
+
+    def test_psl_same_site_sharing_is_optional(self):
+        rows = psl()
+        self.assertEqual(self.status(rows, "isolation-psl"), "PASS")
+        rows[-2]["ticks"] = {"70@100": 35}
+        self.assertEqual(self.status(rows, "isolation-psl"), "PASS")
+
+    def test_psl_public_and_private_suffixes(self):
+        for first, second in ((2, 3), (4, 5), (0, 1)):
+            rows = psl()
+            rows[second]["ticks"] = rows[first]["ticks"].copy()
+            self.assertEqual(self.status(rows, "isolation-psl"), "FAIL")
+
+    def test_psl_incomplete(self):
+        self.assertEqual(self.status(psl()[:-1], "isolation-psl"), "UNKNOWN")
+        rows = psl()
+        rows[-1]["dom_isolated"] = False
+        self.assertEqual(self.status(rows, "isolation-psl"), "UNKNOWN")
 
     def test_pid_reuse(self):
         rows = probe()

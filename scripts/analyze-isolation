@@ -56,6 +56,27 @@ def analyze(rows, scenario):
             require(len({r.get("engine") for r in memory}) == 1, "mixed engines")
         pids = {r["role"]: marker(r) for r in raw}
         sites = ({pids["parent"]}, {pids[worker], pids["frame"]})
+    elif scenario == "isolation-psl":
+        groups = {
+            "psl-sibling": "alpha",
+            "psl-independent": "beta",
+            "psl-public-a": "public-a",
+            "psl-public-b": "public-b",
+            "psl-private-a": "private-a",
+            "psl-private-b": "private-b",
+            "psl-parent": "alpha",
+        }
+        require([r["role"] for r in raw] == list(groups), "unexpected PSL markers")
+        require(not memory and len(summaries) == 1 and
+                summaries[0].get("completed") is True and
+                summaries[0].get("dom_isolated") is True, "missing PSL confirmation")
+        pids = {r["role"]: marker(r) for r in raw}
+        by_site = {}
+        for role, site in groups.items():
+            by_site.setdefault(site, set()).add(pids[role])
+        sites = tuple(by_site.values())
+        extra = {"same_site_shared": pids["psl-parent"] == pids["psl-sibling"],
+                 "dom_isolated": True}
     elif scenario in ("isolation-history", "isolation-service"):
         count = 4 if scenario == "isolation-history" else 3
         require(not memory and len(summaries) == count + 1 and
@@ -99,7 +120,8 @@ def analyze(rows, scenario):
         raise EvidenceError("unknown scenario")
     identities = {"@" in pid for pid in pids.values()}
     require(len(identities) == 1, "mixed process identity formats")
-    shared = sorted(sites[0] & sites[1])
+    shared = sorted({pid for i, site in enumerate(sites)
+                     for other in sites[i + 1:] for pid in site & other})
     if shared:
         status, reason = "FAIL", "same process marker on different sites"
     elif scenario == "isolation-history" and not (extra["bfcache_back"] and extra["bfcache_forward"]):
@@ -121,7 +143,7 @@ def report(rows, scenario):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scenario", choices=("probe", "isolation", "isolation-shared",
-                                            "isolation-history", "isolation-service"))
+                                            "isolation-history", "isolation-service", "isolation-psl"))
     parser.add_argument("file", type=Path)
     args = parser.parse_args()
     try:

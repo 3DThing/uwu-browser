@@ -4,16 +4,27 @@ import queue
 
 engine = sys.argv[1]
 mode = sys.argv[2] if len(sys.argv)>2 else "quick"
-assert mode in ("quick","probe","full","privacy","manual","isolation","isolation-shared","isolation-history","isolation-service","local")
+assert mode in ("quick","probe","full","privacy","manual","isolation","isolation-shared","isolation-history","isolation-service","isolation-psl","local")
 interfaces = [line.split(":")[0].strip() for line in Path("/proc/net/dev").read_text().splitlines()[2:]]
 if interfaces != ["lo"]:
     raise SystemExit("Expected an isolated loopback namespace")
-if mode in ("isolation-history", "isolation-service") and engine != "gtk4":
+if mode in ("isolation-history", "isolation-service", "isolation-psl") and engine != "gtk4":
     raise SystemExit(f"Use scripts/lab gtk4 {mode}")
 history_events = queue.Queue()
 history_marks = {}
 service_events = queue.Queue()
 service_marks = {}
+psl_roles = {
+    "b.uwu-alpha.test:8765": "sibling",
+    "a.uwu-beta.test:8765": "independent",
+    "uwu-e0-a.co.uk:8765": "public-a",
+    "uwu-e0-b.co.uk:8765": "public-b",
+    "uwu-e0-a.github.io:8765": "private-a",
+    "uwu-e0-b.github.io:8765": "private-b",
+    "a.uwu-alpha.test:8765": "parent",
+}
+psl_marks = {}
+psl_events = queue.Queue()
 confirmed = threading.Event()
 shared_error = threading.Event()
 hits = {path:threading.Event() for path in ("/blocked","/marker","/denied","/granted")}
@@ -63,6 +74,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if local and (self.headers.get("Host")!="127.0.0.1:8765" or self.path not in files):
             return self.send_error(404)
+        if mode == "isolation-psl":
+            role = psl_roles.get(self.headers.get("Host"))
+            if role is None:
+                return self.send_error(404)
+            document = "/psl.html" if role == "parent" else "/psl-frame.html"
+            if role == "parent" and self.path == "/psl-done":
+                if set(psl_marks) != set(psl_roles.values()):
+                    return self.send_error(409)
+                psl_events.put("done")
+                self.path = "/tick"
+            elif role == "parent" and self.path == "/psl-error":
+                psl_events.put("origin-check-failed")
+                self.path = "/tick"
+            elif self.path not in {document, "/pulse.js",
+                                   f"/start/psl-{role}", f"/end/psl-{role}"}:
+                return self.send_error(404)
         if mode == "isolation-service":
             site = {"127.0.0.1:8765": "a", "127.0.0.2:8765": "b"}.get(self.headers.get("Host"))
             if site is None:
@@ -117,6 +144,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     history_marks[role]=changes
                 if mode=="isolation-service":
                     service_marks[role]=changes
+                if mode=="isolation-psl":
+                    psl_marks[role.removeprefix("psl-")]=changes
                 print(json.dumps(dict(role=role,ticks=changes,hz=os.sysconf("SC_CLK_TCK"))))
             self.path="/tick"
         if self.path not in files: return self.send_error(404)
@@ -237,6 +266,16 @@ try:
             assert hits["/blocked"].is_set()==(cmd==b"u")
             print(json.dumps({path:hit.is_set() for path,hit in hits.items()}))
             expect(b"closed",b"c")
+    elif mode=="isolation-psl":
+        expect(b"loaded", b"d")
+        try:
+            state = psl_events.get(timeout=30)
+        except queue.Empty as error:
+            raise TimeoutError("PSL fixtures") from error
+        if state != "done":
+            raise RuntimeError(state)
+        expect(b"closed", b"c")
+        print(json.dumps(dict(scenario=mode, completed=True, dom_isolated=True)))
     elif mode=="isolation-service":
         # A and B share one ephemeral session; A is repeated after destroying it.
         for visit, expected_site in enumerate(("a", "b", "a"), 1):

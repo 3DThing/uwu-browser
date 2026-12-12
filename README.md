@@ -56,6 +56,7 @@ scripts/lab gtk4 probe
 scripts/lab gtk4 isolation-shared # отдельный эксперимент SharedWorker
 scripts/lab gtk4 isolation-history # история и BFCache
 scripts/lab gtk4 isolation-service # Service Worker и временный профиль
+scripts/lab gtk4 isolation-psl # регистрируемые домены и origin
 scripts/lab gtk4 privacy
 scripts/lab gtk3
 scripts/lab gtk3 probe

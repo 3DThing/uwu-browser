@@ -1,0 +1,23 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>PSL child fixture</title>
+<script src="/pulse.js"></script>
+<script>
+const role = {
+  "b.uwu-alpha.test": "sibling",
+  "a.uwu-beta.test": "independent",
+  "uwu-e0-a.co.uk": "public-a",
+  "uwu-e0-b.co.uk": "public-b",
+  "uwu-e0-a.github.io": "private-a",
+  "uwu-e0-b.github.io": "private-b",
+}[location.hostname];
+const parentOrigin = "http://a.uwu-alpha.test:8765";
+let started = false;
+window.addEventListener("message", async event => {
+  if (started || !role || event.source !== parent || event.origin !== parentOrigin ||
+      event.data !== "psl-start:" + role) return;
+  started = true;
+  await pulse("psl-" + role);
+  parent.postMessage("psl-ready:" + role, parentOrigin);
+});
+</script>

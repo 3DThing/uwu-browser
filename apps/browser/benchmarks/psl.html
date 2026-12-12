@@ -1,0 +1,53 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>PSL isolation fixture</title>
+<h1>PSL isolation fixture</h1>
+<script src="/pulse.js"></script>
+<script>
+(async () => {
+  const fixtures = [
+    ["sibling", "http://b.uwu-alpha.test:8765"],
+    ["independent", "http://a.uwu-beta.test:8765"],
+    ["public-a", "http://uwu-e0-a.co.uk:8765"],
+    ["public-b", "http://uwu-e0-b.co.uk:8765"],
+    ["private-a", "http://uwu-e0-a.github.io:8765"],
+    ["private-b", "http://uwu-e0-b.github.io:8765"],
+  ];
+  try {
+    for (const [role, origin] of fixtures) {
+      const frame = document.createElement("iframe");
+      await new Promise((resolve, reject) => {
+        const receive = event => {
+          if (event.source !== frame.contentWindow || event.origin !== origin ||
+              event.data !== "psl-ready:" + role) return;
+          window.removeEventListener("message", receive);
+          try {
+            // Different origins must not share DOM access even within one site.
+            try {
+              void frame.contentWindow.document;
+              throw new Error("Cross-origin DOM readable");
+            } catch (error) {
+              if (error.name !== "SecurityError") throw error;
+            }
+            resolve();
+          } catch (error) {
+            reject(error);
+          }
+        };
+        window.addEventListener("message", receive);
+        frame.addEventListener("load", () => {
+          frame.contentWindow.postMessage("psl-start:" + role, origin);
+        }, {once: true});
+        frame.src = origin + "/psl-frame.html";
+        document.body.append(frame);
+      });
+    }
+    await pulse("psl-parent");
+    const result = await fetch("/psl-done");
+    if (!result.ok) throw new Error("Missing CPU markers");
+    await result.text();
+  } catch {
+    await fetch("/psl-error");
+  }
+})();
+</script>
