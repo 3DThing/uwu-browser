@@ -5,11 +5,11 @@ from urllib.parse import parse_qs, urlsplit
 
 engine = sys.argv[1]
 mode = sys.argv[2] if len(sys.argv)>2 else "quick"
-assert mode in ("quick","probe","full","privacy","manual","isolation","isolation-shared","isolation-history","isolation-service","isolation-psl","isolation-redirect","isolation-session","local")
+assert mode in ("quick","probe","full","privacy","manual","isolation","isolation-shared","isolation-history","isolation-service","isolation-psl","isolation-redirect","isolation-session","isolation-storage","local")
 interfaces = [line.split(":")[0].strip() for line in Path("/proc/net/dev").read_text().splitlines()[2:]]
 if interfaces != ["lo"]:
     raise SystemExit("Expected an isolated loopback namespace")
-if mode in ("isolation-history", "isolation-service", "isolation-psl", "isolation-redirect", "isolation-session") and engine != "gtk4":
+if mode in ("isolation-history", "isolation-service", "isolation-psl", "isolation-redirect", "isolation-session", "isolation-storage") and engine != "gtk4":
     raise SystemExit(f"Use scripts/lab gtk4 {mode}")
 history_events = queue.Queue()
 history_marks = {}
@@ -39,6 +39,8 @@ redirect_documents = {
 }
 session_phases = ("a-seed", "a-read", "b-seed", "b-read", "a-final")
 session_events = queue.Queue()
+storage_phases = session_phases + ("fresh",)
+storage_events = queue.Queue()
 session_lock = threading.Lock()
 session_hits = 0
 
@@ -139,7 +141,29 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.session_response("ok")
         return self.send_error(404)
 
+    def storage_get(self):
+        if self.headers.get("Host") != "127.0.0.1:8765":
+            return self.send_error(404)
+        parts = urlsplit(self.path)
+        query = parse_qs(parts.query, keep_blank_values=True)
+        if parts.path == "/storage.html" and set(query) == {"phase"}:
+            if len(query["phase"]) == 1 and query["phase"][0] in storage_phases:
+                return self.session_response(files["/storage.html"].decode("utf-8"),
+                                             mime="text/html; charset=utf-8")
+        if parts.path == "/storage-report":
+            keys = {"phase", "indexed_db", "cache_storage"}
+            if set(query) == keys and all(len(v) == 1 for v in query.values()):
+                row = {key: values[0] for key, values in query.items()}
+                states = {"absent", "empty", "a", "b", "other", "unsupported", "error"}
+                if (row["phase"] in storage_phases and
+                        all(row[key] in states for key in ("indexed_db", "cache_storage"))):
+                    storage_events.put(row)
+                    return self.session_response("ok")
+        return self.send_error(404)
+
     def do_GET(self):
+        if mode == "isolation-storage":
+            return self.storage_get()
         if mode == "isolation-session":
             return self.session_get()
         if local and (self.headers.get("Host")!="127.0.0.1:8765" or self.path not in files):
@@ -358,6 +382,20 @@ try:
             assert hits["/blocked"].is_set()==(cmd==b"u")
             print(json.dumps({path:hit.is_set() for path,hit in hits.items()}))
             expect(b"closed",b"c")
+    elif mode=="isolation-storage":
+        for cmd, phase in zip((b"K", b"L", b"M", b"O", b"V", b"Z"), storage_phases):
+            if phase == "fresh":
+                expect(b"closed", b"c")
+            expect(b"loaded", cmd)
+            try:
+                row = storage_events.get(timeout=20)
+            except queue.Empty as error:
+                raise TimeoutError(f"storage observation: {phase}") from error
+            if row["phase"] != phase:
+                raise RuntimeError(f"Unexpected storage phase: {row['phase']}")
+            print(json.dumps(dict(scenario=mode, **row)))
+        expect(b"closed", b"c")
+        print(json.dumps(dict(scenario=mode, completed=True)))
     elif mode=="isolation-session":
         for cmd, phase in zip((b"k", b"l", b"m", b"o", b"v"), session_phases):
             expect(b"loaded", cmd)

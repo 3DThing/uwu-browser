@@ -1,0 +1,73 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>IndexedDB and CacheStorage isolation fixture</title>
+<h1>Storage isolation fixture</h1>
+<script>
+(async () => {
+  const phase = new URLSearchParams(location.search).get("phase");
+  if (!["a-seed", "a-read", "b-seed", "b-read", "a-final", "fresh"].includes(phase) ||
+      location.origin !== "http://127.0.0.1:8765") return;
+  const seed = phase.endsWith("-seed") ? phase[0] : null;
+  const classify = value => value == null ? "empty" :
+    ["a", "b"].includes(value) ? value : "other";
+
+  async function observeDatabase() {
+    if (!("indexedDB" in window)) return "unsupported";
+    let database;
+    try {
+      let created = false;
+      const request = indexedDB.open("uwu-e0-storage", 1);
+      database = await new Promise((resolve, reject) => {
+        request.onupgradeneeded = () => {
+          created = true;
+          request.result.createObjectStore("markers");
+        };
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+        request.onblocked = () => reject(new Error("Database blocked"));
+      });
+      const transaction = database.transaction("markers", seed ? "readwrite" : "readonly");
+      const store = transaction.objectStore("markers");
+      let previous;
+      await new Promise((resolve, reject) => {
+        transaction.oncomplete = resolve;
+        transaction.onabort = () => reject(transaction.error);
+        transaction.onerror = () => reject(transaction.error);
+        const get = store.get("session");
+        get.onsuccess = () => {
+          previous = get.result;
+          if (seed) store.put(seed, "session");
+        };
+      });
+      return created ? "absent" : classify(previous);
+    } catch {
+      return "error";
+    } finally {
+      if (database) database.close();
+    }
+  }
+
+  async function observeCache() {
+    if (!isSecureContext || !("caches" in window)) return "unsupported";
+    try {
+      const name = "uwu-e0-storage";
+      const exists = (await caches.keys()).includes(name);
+      if (!exists && !seed) return "absent";
+      const cache = await caches.open(name);
+      const old = await cache.match("/storage-marker");
+      const previous = exists ? classify(old ? await old.text() : null) : "absent";
+      if (seed) await cache.put("/storage-marker", new Response(seed));
+      return previous;
+    } catch {
+      return "error";
+    }
+  }
+
+  const indexed_db = await observeDatabase();
+  const cache_storage = await observeCache();
+  const query = new URLSearchParams({phase, indexed_db, cache_storage});
+  const response = await fetch("/storage-report?" + query, {cache: "no-store"});
+  if (!response.ok) throw new Error("Storage report rejected");
+  await response.text();
+})().catch(error => console.error("Storage fixture:", error));
+</script>

@@ -87,20 +87,29 @@ fn main() {
                     stack.set_visible_child(&view);
                     views.push(engine::Measurement::open(view, uri, cmd[0] == b'f'));
                 }
-                b'k' | b'l' | b'm' | b'o' | b'v' if views.len() < 5 => {
-                    let phase = match cmd[0] {
+                b'k' | b'l' | b'm' | b'o' | b'v' | b'K' | b'L' | b'M' | b'O' | b'V' | b'Z'
+                    if views.len() < 5 && (cmd[0] != b'Z' || views.is_empty()) =>
+                {
+                    let command = cmd[0].to_ascii_lowercase();
+                    let phase = match command {
                         b'k' => "a-seed",
                         b'l' => "a-read",
                         b'm' => "b-seed",
                         b'o' => "b-read",
+                        b'z' => "fresh",
                         _ => "a-final",
                     };
-                    let profile = if matches!(cmd[0], b'm' | b'o') {
+                    let profile = if matches!(command, b'm' | b'o') {
                         &mut second_session
                     } else {
                         &mut session
                     };
-                    let uri = format!("http://127.0.0.1:8765/session.html?phase={phase}");
+                    let page = if cmd[0].is_ascii_uppercase() {
+                        "storage.html"
+                    } else {
+                        "session.html"
+                    };
+                    let uri = format!("http://127.0.0.1:8765/{page}?phase={phase}");
                     let Some(view) = profile
                         .get_or_insert_with(engine::Session::ephemeral)
                         .create(&uri, Some(true))
