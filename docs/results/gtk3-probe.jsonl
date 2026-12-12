@@ -1,0 +1,5 @@
+{"role": "worker", "ticks": {"95": 37}, "hz": 100}
+{"role": "frame", "ticks": {"95": 33}, "hz": 100}
+{"role": "parent", "ticks": {"95": 36}, "hz": 100}
+{"engine": "gtk3", "phase": "worker-confirmed", "sample": 0, "cpu": 0.98, "Pss": 201955, "SwapPss": 0, "missing": 0, "processes": ["browser", "bwrap", "bwrap", "glycin-svg", "WebKitNetworkPr", "bwrap", "bwrap", "xdg-dbus-proxy", "bwrap", "bwrap", "WebKitWebProces"], "isolation": [{"name": "WebKitNetworkPr", "net_shared": true, "seccomp": "0", "nnp": "1"}, {"name": "WebKitWebProces", "net_shared": false, "seccomp": "2", "nnp": "1"}]}
+{"engine": "gtk3", "phase": "worker-confirmed", "sample": 1, "cpu": 0.0, "Pss": 201955, "SwapPss": 0, "missing": 0, "processes": ["browser", "bwrap", "bwrap", "glycin-svg", "WebKitNetworkPr", "bwrap", "bwrap", "xdg-dbus-proxy", "bwrap", "bwrap", "WebKitWebProces"], "isolation": [{"name": "WebKitNetworkPr", "net_shared": true, "seccomp": "0", "nnp": "1"}, {"name": "WebKitWebProces", "net_shared": false, "seccomp": "2", "nnp": "1"}]}

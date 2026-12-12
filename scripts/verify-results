@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Check laboratory evidence for completeness. A shared PID is a finding, not a pass."""
+import json
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+
+
+def read(name):
+    lines = (root / f"{name}.jsonl").read_text().splitlines()
+    return [json.loads(line) for line in lines]
+
+
+def dominant_pid(row):
+    # A 350 ms pulse should leave > 175 ms in one PID and < 90 ms elsewhere.
+    scores = sorted(((ticks / row["hz"], pid) for pid, ticks in row["ticks"].items()),
+                    reverse=True)
+    if not scores or scores[0][0] <= .175 or any(v >= .09 for v, _ in scores[1:]):
+        raise ValueError(f"Ambiguous {row['role']} marker")
+    return scores[0][1]
+
+
+def verify_memory(engine, run):
+    rows = read(f"{engine}-quick-{run}")
+    expected = [(phase, i) for phase in ("home", "article", "closed", "five")
+                for i in range(2)]
+    if [(r["phase"], r["sample"]) for r in rows] != expected:
+        raise ValueError(f"Incomplete run {engine} {run}")
+    for row in rows:
+        phase = row["phase"]
+        if row["missing"] or row["Pss"] <= 0 or row["engine"] != engine:
+            raise ValueError(f"Invalid sample {engine} {run} {phase}")
+        web = row["processes"].count("WebKitWebProces")
+        if phase in ("closed", "home") and web:
+            raise ValueError(f"Live web process {engine} {run} {phase}")
+        if phase in ("five", "article") and web == 0:
+            raise ValueError(f"No loaded web process {engine} {run} {phase}")
+
+
+def verify_probe(name):
+    rows = read(name)
+    if len(rows) != 5 or any(row.get("phase") != "worker-confirmed" for row in rows[3:]):
+        raise ValueError(f"Incomplete probe {name}")
+    pids = {r["role"]: dominant_pid(r) for r in rows[:3]}
+    shared = pids["parent"] in {pids["frame"], pids["worker"]}
+    print(name, pids, "SHARED" if shared else "distinct in sample")
+
+
+for engine in ("gtk4", "gtk3"):
+    for n in range(1, 6):
+        verify_memory(engine, n)
+for probe in ("gtk4-probe-1", "gtk3-probe-1", "chromium-probe-1", "gtk4-isolation-1"):
+    verify_probe(probe)
+privacy = read("gtk4-privacy-1")
+if privacy != [{"/blocked": first, "/marker": True, "/denied": True, "/granted": False}
+               for first in (True, False)]:
+    raise ValueError("Unexpected privacy result")
