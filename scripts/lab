@@ -2,9 +2,16 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 extra=()
+socket=${WAYLAND_DISPLAY:?Wayland session required}
+if [[ "$socket" != /* ]]; then
+    socket="${XDG_RUNTIME_DIR:?Missing XDG runtime directory}/$socket"
+fi
+[[ -S "$socket" ]] || { echo "Wayland socket unavailable" >&2; exit 1; }
 case ${1:-} in
- gtk4) binary=target/release/uwu-browser
+ gtk4) binary=target/release/uwu-browser-ui
+ [[ -x "$binary" ]] || { echo "Run cargo build --release --locked first" >&2; exit 1; }
  if [[ ! -e /usr/lib/libwebkitgtk-6.0.so.4 ]]; then
+    [[ -r target/usr/lib/libwebkitgtk-6.0.so.4 ]] || { echo "Missing WebKitGTK 6.0. See scripts/local-webkit" >&2; exit 1; }
     extra+=(--overlay-src /usr/lib --overlay-src "$PWD/target/usr/lib" --ro-overlay /usr/lib)
  fi;;
  gtk3) binary=target/gtk3;;
@@ -17,7 +24,7 @@ exec bwrap --die-with-parent --unshare-all --new-session --clearenv \
  --ro-bind /etc/ld.so.cache /etc/ld.so.cache --ro-bind /etc/machine-id /etc/machine-id \
  --dev /dev --dev-bind /dev/dri /dev/dri --ro-bind /sys /sys --proc /proc --tmpfs /tmp \
  --perms 0700 --dir /tmp/user --perms 0700 --dir /run/lab \
- --bind "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" /run/lab/wayland-0 \
+ --bind "$socket" /run/lab/wayland-0 \
  --setenv XDG_RUNTIME_DIR /run/lab --setenv WAYLAND_DISPLAY wayland-0 \
  --setenv HOME /tmp/user --setenv PATH /usr/bin --setenv LANG C.UTF-8 --setenv GDK_BACKEND wayland \
  --ro-bind apps/browser/benchmarks /bench --ro-bind "$binary" /browser "${extra[@]}" \

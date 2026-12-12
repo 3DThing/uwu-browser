@@ -126,6 +126,19 @@ pub fn run() {
     });
     ui.shortcuts(&menu);
     ui.refresh();
+    // Signal readiness only after the window has completed a mapped frame.
+    let first_frame = Cell::new(None);
+    ui.widget.add_tick_callback(move |window, clock| {
+        if window.is_mapped()
+            && first_frame
+                .replace(Some(clock.frame_counter()))
+                .is_some_and(|frame| frame < clock.frame_counter())
+        {
+            eprintln!("UwU Browser: first frame ready");
+            return glib::ControlFlow::Break;
+        }
+        glib::ControlFlow::Continue
+    });
     ui.widget.present();
     ui.events.run();
 }

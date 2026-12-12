@@ -3,6 +3,17 @@ name = "uwu-browser"
 version = "0.1.0"
 edition = "2024"
 
+default-run = "uwu-browser"
+autobins = false
+
+[[bin]]
+name = "uwu-browser"
+path = "src/launcher.rs"
+
+[[bin]]
+name = "uwu-browser-ui"
+path = "src/main.rs"
+
 [dependencies]
 webkit6 = {version="0.6.1", features=["v2_52"]}
 gtk4 = { version = "0.11", features = ["v4_10"] }
