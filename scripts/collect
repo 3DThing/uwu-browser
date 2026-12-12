@@ -18,4 +18,5 @@ for n in 1 2 3 4 5; do
     done
 done
 for engine in gtk4 gtk3 chromium; do run_lab "$engine" probe; done
+run_lab gtk4 isolation
 run_lab gtk4 privacy

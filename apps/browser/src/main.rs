@@ -54,25 +54,30 @@ fn main() {
                 cmd[0] = b'q'
             }
             match cmd[0] {
-                b'a' | b'p' | b'f' | b'u' if views.len() < 5 => {
-                    let network = session.get_or_insert_with(|| {
+                b'a' | b'i' | b'p' | b'f' | b'u' if views.len() < 5 => {
+                    let (network, context) = session.get_or_insert_with(|| {
                         let n = webkit6::NetworkSession::new_ephemeral();
                         assert!(n.is_ephemeral());
                         n.set_persistent_credential_storage_enabled(false);
                         assert!(!n.is_persistent_credential_storage_enabled());
-                        n
+                        (n, webkit6::WebContext::new())
                     });
                     let settings = webkit6::Settings::builder()
                         .enable_webrtc(false)
                         .enable_media_stream(false)
                         .build();
-                    if cmd[0] == b'p'
+                    let mut enabled = false;
+                    if matches!(cmd[0], b'p' | b'i')
                         && let Some(features) = webkit6::Settings::all_features()
                     {
                         for feature in (0..features.length()).filter_map(|i| features.get(i)) {
                             if let Some(id) = feature.identifier()
                                 && id.to_ascii_lowercase().contains("isolation")
                             {
+                                if cmd[0] == b'i' && id == "SiteIsolation" {
+                                    settings.set_feature_enabled(&feature, true);
+                                    enabled = settings.is_feature_enabled(&feature);
+                                }
                                 eprintln!(
                                     "{id} {:?} enabled={}",
                                     feature.status(),
@@ -81,8 +86,13 @@ fn main() {
                             }
                         }
                     }
+                    if cmd[0] == b'i' && !enabled {
+                        println!("unavailable");
+                        return glib::ControlFlow::Continue;
+                    }
                     let view = webkit6::WebView::builder()
                         .network_session(network)
+                        .web_context(context)
                         .settings(&settings)
                         .build();
                     view.connect_permission_request(|_, request| {
@@ -103,7 +113,7 @@ fn main() {
                     stack.add_child(&view);
                     stack.set_visible_child(&view);
                     let path = match cmd[0] {
-                        b'p' => "probe.html",
+                        b'p' | b'i' => "probe.html",
                         b'f' | b'u' => "privacy.html",
                         _ => "article.html",
                     };

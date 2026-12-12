@@ -3,7 +3,7 @@ from pathlib import Path
 
 engine = sys.argv[1]
 mode = sys.argv[2] if len(sys.argv)>2 else "quick"
-assert mode in ("quick","probe","full","privacy","manual")
+assert mode in ("quick","probe","full","privacy","manual","isolation")
 assert set(os.listdir("/sys/class/net")) == {"lo"} or len(Path("/proc/net/dev").read_text().splitlines())==3
 confirmed = threading.Event()
 hits = {path:threading.Event() for path in ("/blocked","/marker","/denied","/granted")}
@@ -131,8 +131,9 @@ try:
             assert hits["/blocked"].is_set()==(cmd==b"u")
             print(json.dumps({path:hit.is_set() for path,hit in hits.items()}))
             expect(b"closed",b"c")
-    elif mode=="probe":
-        if not chrome: expect(b"loaded",b"p")
+    elif mode in ("probe","isolation"):
+        assert mode!="isolation" or engine=="gtk4"
+        if not chrome: expect(b"loaded",b"i" if mode=="isolation" else b"p")
         if not confirmed.wait(12): raise TimeoutError("worker")
         measure("worker-confirmed")
         if not chrome:
