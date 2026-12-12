@@ -1,0 +1,8 @@
+<!doctype html><script src="/pulse.js"></script>
+<script>
+const w=new Worker("/worker.js");
+w.onmessage=async e=>{
+  await pulse("frame");
+  parent.postMessage(e.data,"http://127.0.0.1:8765");
+};
+</script>

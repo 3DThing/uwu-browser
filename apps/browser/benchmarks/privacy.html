@@ -1,0 +1,14 @@
+<!doctype html><meta charset=utf-8><title>Проверка профиля</title>
+<script>
+(async()=>{
+ const fresh=!document.cookie && !localStorage.getItem("test");
+ document.cookie="lab=one; SameSite=Strict; Path=/";
+ localStorage.setItem("test","one");
+ if (!fresh || !document.cookie.includes("lab=one")) return;
+ try { await fetch("/blocked"); } catch {}
+ await fetch("/marker");
+ navigator.geolocation.getCurrentPosition(()=>fetch("/granted"),e=>{
+   if(e.code===1)fetch("/denied")
+ });
+})();
+</script>

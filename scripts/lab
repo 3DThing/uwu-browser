@@ -1,0 +1,24 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+extra=()
+case ${1:-} in
+ gtk4) binary=target/release/uwu-browser
+ if [[ ! -e /usr/lib/libwebkitgtk-6.0.so.4 ]]; then
+    extra+=(--overlay-src /usr/lib --overlay-src "$PWD/target/usr/lib" --ro-overlay /usr/lib)
+ fi;;
+ gtk3) binary=target/gtk3;;
+ chromium) binary=/usr/lib/chromium/chromium;;
+ *) exit 2;;
+esac
+exec bwrap --die-with-parent --unshare-all --new-session --clearenv \
+ --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib /lib64 \
+ --ro-bind /etc/fonts /etc/fonts --ro-bind /etc/passwd /etc/passwd --ro-bind /etc/group /etc/group \
+ --ro-bind /etc/ld.so.cache /etc/ld.so.cache --ro-bind /etc/machine-id /etc/machine-id \
+ --dev /dev --dev-bind /dev/dri /dev/dri --ro-bind /sys /sys --proc /proc --tmpfs /tmp \
+ --perms 0700 --dir /tmp/user --perms 0700 --dir /run/lab \
+ --bind "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" /run/lab/wayland-0 \
+ --setenv XDG_RUNTIME_DIR /run/lab --setenv WAYLAND_DISPLAY wayland-0 \
+ --setenv HOME /tmp/user --setenv PATH /usr/bin --setenv LANG C.UTF-8 --setenv GDK_BACKEND wayland \
+ --ro-bind apps/browser/benchmarks /bench --ro-bind "$binary" /browser "${extra[@]}" \
+ --chdir /bench dbus-run-session -- python3 -u run.py "$@"

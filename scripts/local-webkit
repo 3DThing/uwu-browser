@@ -1,0 +1,13 @@
+#!/bin/bash
+# Arch Linux. Use the signed version in the current sync database.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p target
+cd target
+url=$(pacman -Sp --print-format '%l' webkitgtk-6.0 | grep '/webkitgtk-6.0-')
+[[ $url == https://* && $url != *$'\n'* ]]
+curl -fsSL "$url" -o webkit.pkg
+curl -fsSL "$url.sig" -o webkit.sig
+pacman-key --verify webkit.sig webkit.pkg
+bsdtar -xf webkit.pkg usr
+sed -i "s|^prefix=/usr|prefix=$PWD/usr|;s|^libdir=/usr/lib|libdir=\${prefix}/lib|" usr/lib/pkgconfig/*.pc

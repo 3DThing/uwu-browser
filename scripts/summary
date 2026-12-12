@@ -1,0 +1,19 @@
+#!/usr/bin/env python3
+"""Aggregate medians within a run before summarizing across independent runs."""
+import json
+import statistics
+import sys
+from pathlib import Path
+
+for engine in ("gtk4", "gtk3"):
+    runs = sorted(Path(sys.argv[1]).glob(engine + "-quick-*.jsonl"))
+    for phase in ("home", "article", "closed", "five"):
+        values = []
+        for path in runs:
+            rows = [json.loads(line) for line in path.read_text().splitlines()]
+            samples = [r for r in rows if r["phase"] == phase]
+            if len(samples) != 2 or any(r["missing"] for r in samples):
+                raise ValueError(f"{path} {phase}")
+            values.append(statistics.median(r["Pss"] for r in samples) / 1024)
+        print(engine, phase, len(values), *(round(n, 1) for n in
+              (statistics.median(values), min(values), max(values))))

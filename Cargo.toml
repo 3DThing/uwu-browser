@@ -1,0 +1,9 @@
+[workspace]
+members = ["apps/browser"]
+resolver = "3"
+
+[profile.dev]
+debug = 0
+
+[profile.release.package.gtk4]
+opt-level = 1

@@ -1,0 +1,9 @@
+[package]
+name = "uwu-browser"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+webkit6 = {version="0.6.1", features=["v2_52"]}
+gtk4 = { version = "0.11", features = ["v4_10"] }
+glib-unix = "0.22"

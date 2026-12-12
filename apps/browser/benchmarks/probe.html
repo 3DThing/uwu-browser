@@ -1,0 +1,11 @@
+<!doctype html><title>pending</title><script src="/pulse.js"></script>
+<script>
+onmessage=async e=>{
+  if(e.origin==="http://127.0.0.2:8765" && e.data==="ready"){
+    await pulse("parent");
+    document.title="worker-ready";
+    await fetch("/confirmed");
+  }
+};
+</script>
+<iframe src="http://127.0.0.2:8765/frame"></iframe>

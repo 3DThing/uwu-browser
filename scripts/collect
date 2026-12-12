@@ -1,0 +1,21 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+dest=${1:-target/results}
+mkdir -p "$dest"
+run_lab() {
+    local id="$1-$2-${3:-1}"
+    scripts/lab "$1" "$2" >"target/$id.out" 2>"target/$id.err" || {
+        tail -15 "target/$id.err" >&2
+        exit 1
+    }
+    grep '^{' "target/$id.out" >"$dest/$id.jsonl"
+}
+git rev-parse HEAD >"$dest/revision"
+for n in 1 2 3 4 5; do
+    for engine in gtk4 gtk3; do
+        run_lab "$engine" quick "$n"
+    done
+done
+for engine in gtk4 gtk3 chromium; do run_lab "$engine" probe; done
+run_lab gtk4 privacy
