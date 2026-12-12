@@ -4,14 +4,16 @@ import queue
 
 engine = sys.argv[1]
 mode = sys.argv[2] if len(sys.argv)>2 else "quick"
-assert mode in ("quick","probe","full","privacy","manual","isolation","isolation-shared","isolation-history","local")
+assert mode in ("quick","probe","full","privacy","manual","isolation","isolation-shared","isolation-history","isolation-service","local")
 interfaces = [line.split(":")[0].strip() for line in Path("/proc/net/dev").read_text().splitlines()[2:]]
 if interfaces != ["lo"]:
     raise SystemExit("Expected an isolated loopback namespace")
-if mode == "isolation-history" and engine != "gtk4":
-    raise SystemExit("Use scripts/lab gtk4 isolation-history")
+if mode in ("isolation-history", "isolation-service") and engine != "gtk4":
+    raise SystemExit(f"Use scripts/lab gtk4 {mode}")
 history_events = queue.Queue()
 history_marks = {}
+service_events = queue.Queue()
+service_marks = {}
 confirmed = threading.Event()
 shared_error = threading.Event()
 hits = {path:threading.Event() for path in ("/blocked","/marker","/denied","/granted")}
@@ -60,6 +62,28 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if local and (self.headers.get("Host")!="127.0.0.1:8765" or self.path not in files):
             return self.send_error(404)
+        if mode == "isolation-service":
+            site = {"127.0.0.1:8765": "a", "127.0.0.2:8765": "b"}.get(self.headers.get("Host"))
+            if site is None:
+                return self.send_error(404)
+            roles = (f"service-{site}-page", f"service-{site}-worker")
+            markers = {f"/{kind}/{role}" for kind in ("start", "end") for role in roles}
+            if self.path == "/service-done":
+                if not all(role in service_marks for role in roles):
+                    return self.send_error(409)
+                service_events.put((site, "done", {role: service_marks.pop(role) for role in roles}))
+                self.path = "/tick"
+            elif self.path.startswith("/service-error/"):
+                reason = self.path.removeprefix("/service-error/")
+                if reason not in ("unsupported", "dirty", "scope", "response", "failed"):
+                    return self.send_error(404)
+                service_events.put((site, reason, {}))
+                self.path = "/tick"
+            elif self.path == "/service-value":
+                service_events.put((site, "network-fallback", {}))
+                return self.send_error(404)
+            elif self.path not in markers | {"/service.html", "/service-worker.js", "/pulse.js"}:
+                return self.send_error(404)
         if mode == "isolation-history":
             site = {"127.0.0.1:8765": "a", "127.0.0.2:8765": "b"}.get(self.headers.get("Host"))
             if site is None:
@@ -90,6 +114,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 changes={k:v-start[k] for k,v in ticks.items() if k in start}
                 if mode=="isolation-history":
                     history_marks[role]=changes
+                if mode=="isolation-service":
+                    service_marks[role]=changes
                 print(json.dumps(dict(role=role,ticks=changes,hz=os.sysconf("SC_CLK_TCK"))))
             self.path="/tick"
         if self.path not in files: return self.send_error(404)
@@ -98,7 +124,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path=="/shared-error": shared_error.set()
         body=files[self.path]
         self.send_response(200)
-        self.send_header("Content-Type",{"/pulse.js":"text/javascript","/worker.js":"text/javascript","/shared-worker.js":"text/javascript","/tone.wav":"audio/wav"}.get(self.path,"text/html; charset=utf-8"))
+        self.send_header("Content-Type",{"/pulse.js":"text/javascript","/worker.js":"text/javascript","/shared-worker.js":"text/javascript","/service-worker.js":"text/javascript","/tone.wav":"audio/wav"}.get(self.path,"text/html; charset=utf-8"))
         if local:
             self.send_header("Content-Security-Policy",
                 "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; "
@@ -210,6 +236,23 @@ try:
             assert hits["/blocked"].is_set()==(cmd==b"u")
             print(json.dumps({path:hit.is_set() for path,hit in hits.items()}))
             expect(b"closed",b"c")
+    elif mode=="isolation-service":
+        # A and B share one ephemeral session; A is repeated after destroying it.
+        for visit, expected_site in enumerate(("a", "b", "a"), 1):
+            if visit == 3:
+                expect(b"closed", b"c")
+            expect(b"loaded", b"s")
+            try:
+                site, state, ticks = service_events.get(timeout=20)
+            except queue.Empty as error:
+                raise TimeoutError(f"Service Worker on site {expected_site}") from error
+            if (site, state) != (expected_site, "done"):
+                raise RuntimeError(f"Service Worker: {site}/{state}, expected {expected_site}/done")
+            print(json.dumps(dict(scenario=mode, visit=visit, site=site, ticks=ticks,
+                                  hz=os.sysconf("SC_CLK_TCK"), clean_before=True,
+                                  controlled_fetch=True)))
+        expect(b"closed", b"c")
+        print(json.dumps(dict(scenario=mode, completed=True)))
     elif mode=="isolation-history":
         visits = []
         for cmd, expected_site, initial in ((b"h","a",True), (b"n","b",True),

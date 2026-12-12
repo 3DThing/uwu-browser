@@ -56,11 +56,11 @@ fn main() {
                 cmd[0] = b'q'
             }
             match cmd[0] {
-                b'a' | b'i' | b'p' | b'f' | b'u' | b'h'
+                b'a' | b'i' | b'p' | b'f' | b'u' | b'h' | b's'
                     if views.len() < 5 && (cmd[0] != b'h' || views.is_empty()) =>
                 {
                     let probe = match cmd[0] {
-                        b'i' | b'h' => Some(true),
+                        b'i' | b'h' | b's' => Some(true),
                         b'p' => Some(false),
                         _ => None,
                     };
@@ -68,6 +68,7 @@ fn main() {
                         b'p' | b'i' => "probe.html",
                         b'f' | b'u' => "privacy.html",
                         b'h' => "history.html",
+                        b's' => "service.html",
                         _ => "article.html",
                     };
                     let uri = format!("http://127.0.0.{}:8765/{path}", views.len() + 1);

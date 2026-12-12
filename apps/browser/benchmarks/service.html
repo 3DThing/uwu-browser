@@ -1,0 +1,54 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Service Worker isolation fixture</title>
+<h1>Service Worker isolation fixture</h1>
+<script src="/pulse.js"></script>
+<script>
+(async () => {
+  const site = {"127.0.0.1": "a", "127.0.0.2": "b"}[location.hostname];
+  const report = async reason => {
+    await fetch("/service-error/" + reason, {cache: "no-store"});
+  };
+  if (!isSecureContext || !("serviceWorker" in navigator) || !("caches" in window)) {
+    await report("unsupported");
+    return;
+  }
+  try {
+    const sw = navigator.serviceWorker;
+    if (sw.controller || (await sw.getRegistrations()).length || (await caches.keys()).length) {
+      await report("dirty");
+      return;
+    }
+    const registration = await sw.register("/service-worker.js", {scope: "/"});
+    const ready = await sw.ready;
+    if (registration.scope !== location.origin + "/" || ready.scope !== registration.scope) {
+      await report("scope");
+      return;
+    }
+    if (!sw.controller) {
+      await new Promise(resolve => {
+        sw.addEventListener("controllerchange", resolve, {once: true});
+        if (sw.controller) resolve();
+      });
+    }
+    if (sw.controller.scriptURL !== location.origin + "/service-worker.js") {
+      await report("scope");
+      return;
+    }
+    await pulse("service-" + site + "-page");
+    const result = await fetch("/service-value", {cache: "no-store"});
+    const cache = await caches.open("uwu-e0-service");
+    const marker = await cache.match("/service-value");
+    if (!result.ok || await result.text() !== "worker-" + site ||
+        !marker || await marker.text() !== "worker-" + site) {
+      await report("response");
+      return;
+    }
+    const done = await fetch("/service-done", {cache: "no-store"});
+    if (!done.ok) throw new Error("Missing CPU markers");
+    await done.text();
+  } catch {
+    await report("failed");
+  }
+})();
+</script>

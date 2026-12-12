@@ -230,7 +230,10 @@ impl Policy {
         if uri == self.document {
             return !navigation || !self.started.replace(true);
         }
-        self.probe && self.started.get() && uri == "http://127.0.0.2:8765/frame"
+        self.probe
+            && self.started.get()
+            && self.document.ends_with("/probe.html")
+            && uri == "http://127.0.0.2:8765/frame"
     }
 }
 
@@ -324,6 +327,27 @@ impl Measurement {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn service_probe_allows_only_its_document() {
+        for doc in [
+            "http://127.0.0.1:8765/service.html",
+            "http://127.0.0.2:8765/service.html",
+        ] {
+            let p = Policy::new(doc, true);
+            assert!(p.accepts(doc, true));
+            assert!(p.accepts(doc, false));
+            assert!(!p.accepts(doc, true));
+            for uri in [
+                "http://127.0.0.2:8765/frame",
+                "http://127.0.0.1:8765/service-worker.js",
+                "http://127.0.0.3:8765/service.html",
+            ] {
+                assert!(!p.accepts(uri, true));
+                assert!(!p.accepts(uri, false));
+            }
+        }
+    }
+
     #[test]
     fn history_probe_allows_only_two_documents() {
         let p = Policy::new(HISTORY_A, true);
