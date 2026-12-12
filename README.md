@@ -54,6 +54,7 @@ cc -O2 -Wall -Werror apps/browser/benchmarks/gtk3.c -o target/gtk3 $(pkg-config 
 scripts/lab gtk4
 scripts/lab gtk4 probe
 scripts/lab gtk4 isolation-shared # отдельный эксперимент SharedWorker
+scripts/lab gtk4 isolation-history # история и BFCache
 scripts/lab gtk4 privacy
 scripts/lab gtk3
 scripts/lab gtk3 probe

@@ -1,12 +1,17 @@
 import http.server, threading, time, subprocess, sys, os, select, json, io, wave, math
 from pathlib import Path
+import queue
 
 engine = sys.argv[1]
 mode = sys.argv[2] if len(sys.argv)>2 else "quick"
-assert mode in ("quick","probe","full","privacy","manual","isolation","isolation-shared","local")
+assert mode in ("quick","probe","full","privacy","manual","isolation","isolation-shared","isolation-history","local")
 interfaces = [line.split(":")[0].strip() for line in Path("/proc/net/dev").read_text().splitlines()[2:]]
 if interfaces != ["lo"]:
     raise SystemExit("Expected an isolated loopback namespace")
+if mode == "isolation-history" and engine != "gtk4":
+    raise SystemExit("Use scripts/lab gtk4 isolation-history")
+history_events = queue.Queue()
+history_marks = {}
 confirmed = threading.Event()
 shared_error = threading.Event()
 hits = {path:threading.Event() for path in ("/blocked","/marker","/denied","/granted")}
@@ -55,13 +60,36 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if local and (self.headers.get("Host")!="127.0.0.1:8765" or self.path not in files):
             return self.send_error(404)
+        if mode == "isolation-history":
+            site = {"127.0.0.1:8765": "a", "127.0.0.2:8765": "b"}.get(self.headers.get("Host"))
+            if site is None:
+                return self.send_error(404)
+            states = ("fresh", "restored")
+            markers = {f"/{kind}/history-{site}-{state}"
+                       for kind in ("start", "end") for state in states}
+            if self.path.startswith("/history-event/"):
+                state = self.path.removeprefix("/history-event/")
+                if state not in states:
+                    return self.send_error(404)
+                ticks = history_marks.pop(f"history-{site}-{state}", None)
+                if ticks is None:
+                    return self.send_error(409)
+                history_events.put((site, state, ticks))
+                self.path = "/tick"
+            elif self.path not in markers | {"/history.html", "/pulse.js"}:
+                return self.send_error(404)
         if self.path.startswith(("/start/","/end/")):
             role=self.path.split("/")[-1]
             ticks=renderer_ticks()
             if self.path.startswith("/start/"):
                 starts[role]=ticks
             else:
-                changes={k:v-starts[role][k] for k,v in ticks.items() if k in starts[role]}
+                start=starts.pop(role,None)
+                if start is None:
+                    return self.send_error(409)
+                changes={k:v-start[k] for k,v in ticks.items() if k in start}
+                if mode=="isolation-history":
+                    history_marks[role]=changes
                 print(json.dumps(dict(role=role,ticks=changes,hz=os.sysconf("SC_CLK_TCK"))))
             self.path="/tick"
         if self.path not in files: return self.send_error(404)
@@ -77,7 +105,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 + {"/article.html": article_policy + "img-src data:", "/media.html": "media-src 'self'"}.get(self.path,""))
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Cache-Control","no-store")
+        # no-store can prevent BFCache on some engine versions.
+        cache = "max-age=60" if mode=="isolation-history" and self.path=="/history.html" else "no-store"
+        self.send_header("Cache-Control",cache)
         self.send_header("Content-Length",str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -137,6 +167,22 @@ def expect(event,cmd=b""):
     result=app.stdout.readline().strip()
     if result!=event: raise RuntimeError((event,result,app.poll()))
 
+def expect_history_ready(site, state):
+    expected = f"history-ready:{site}:{state}".encode()
+    deadline = time.monotonic() + 12
+    ready = {f"history-ready:{s}:{v}".encode()
+             for s in ("a", "b") for v in ("fresh", "restored")}
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not select.select([app.stdout], [], [], remaining)[0]:
+            raise TimeoutError(expected)
+        result = app.stdout.readline().strip()
+        if result == expected:
+            return
+        # A restored page can report its previous title before pageshow.
+        if result not in ready:
+            raise RuntimeError((expected, result, app.poll()))
+
 chrome=engine=="chromium"
 args=["/usr/lib/chromium/chromium" if chrome else "/browser"]
 if chrome:
@@ -164,6 +210,25 @@ try:
             assert hits["/blocked"].is_set()==(cmd==b"u")
             print(json.dumps({path:hit.is_set() for path,hit in hits.items()}))
             expect(b"closed",b"c")
+    elif mode=="isolation-history":
+        visits = []
+        for cmd, expected_site, initial in ((b"h","a",True), (b"n","b",True),
+                                            (b"b","a",False), (b"g","b",False)):
+            app.stdin.write(cmd)
+            try:
+                site, state, ticks = history_events.get(timeout=12)
+            except queue.Empty as error:
+                raise TimeoutError(f"pageshow for site {expected_site}") from error
+            if site != expected_site or (initial and state != "fresh"):
+                raise RuntimeError(f"Unexpected history visit: {site}/{state}")
+            expect_history_ready(site, state)
+            visits.append(state)
+            print(json.dumps(dict(scenario=mode, visit=len(visits), site=site, state=state,
+                                  ticks=ticks, hz=os.sysconf("SC_CLK_TCK"))))
+        print(json.dumps(dict(scenario=mode, completed=True,
+                              bfcache_back=visits[2]=="restored",
+                              bfcache_forward=visits[3]=="restored")))
+        expect(b"closed",b"c")
     elif mode in ("probe","isolation","isolation-shared"):
         assert mode=="probe" or engine=="gtk4"
         if not chrome: expect(b"loaded",b"i" if mode!="probe" else b"p")

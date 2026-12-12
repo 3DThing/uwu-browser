@@ -56,15 +56,18 @@ fn main() {
                 cmd[0] = b'q'
             }
             match cmd[0] {
-                b'a' | b'i' | b'p' | b'f' | b'u' if views.len() < 5 => {
+                b'a' | b'i' | b'p' | b'f' | b'u' | b'h'
+                    if views.len() < 5 && (cmd[0] != b'h' || views.is_empty()) =>
+                {
                     let probe = match cmd[0] {
-                        b'i' => Some(true),
+                        b'i' | b'h' => Some(true),
                         b'p' => Some(false),
                         _ => None,
                     };
                     let path = match cmd[0] {
                         b'p' | b'i' => "probe.html",
                         b'f' | b'u' => "privacy.html",
+                        b'h' => "history.html",
                         _ => "article.html",
                     };
                     let uri = format!("http://127.0.0.{}:8765/{path}", views.len() + 1);
@@ -76,6 +79,14 @@ fn main() {
                     stack.add_child(&view);
                     stack.set_visible_child(&view);
                     views.push(engine::Measurement::open(view, uri, cmd[0] == b'f'));
+                }
+                b'n' | b'b' | b'g' => {
+                    if !views
+                        .last()
+                        .is_some_and(|v| engine::history_step(&v.view, cmd[0]))
+                    {
+                        println!("failed");
+                    }
                 }
                 b'c' => {
                     stack.set_visible_child(&home);

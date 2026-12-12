@@ -3,6 +3,20 @@ use gtk4::glib;
 use std::{cell::Cell, rc::Rc};
 use webkit6::{PolicyDecisionType as Decision, WebView, prelude::*};
 
+const HISTORY_A: &str = "http://127.0.0.1:8765/history.html";
+const HISTORY_B: &str = "http://127.0.0.2:8765/history.html";
+
+/// Native navigation commands for the dedicated, isolated history scenario.
+pub fn history_step(view: &WebView, command: u8) -> bool {
+    match (command, view.uri().as_deref()) {
+        (b'n', Some(HISTORY_A)) => view.load_uri(HISTORY_B),
+        (b'b', Some(HISTORY_B)) if view.can_go_back() => view.go_back(),
+        (b'g', Some(HISTORY_A)) if view.can_go_forward() => view.go_forward(),
+        _ => return false,
+    }
+    true
+}
+
 pub struct Session {
     network: webkit6::NetworkSession,
     context: webkit6::WebContext,
@@ -200,6 +214,19 @@ impl Policy {
                 .is_some_and(|uri| self.accepts(&uri, navigation))
     }
     fn accepts(&self, uri: &str, navigation: bool) -> bool {
+        // Only the history probe permits repeated visits to its two exact fixtures.
+        if self.probe && self.document == HISTORY_A {
+            return match uri {
+                HISTORY_A => {
+                    if navigation {
+                        self.started.set(true);
+                    }
+                    true
+                }
+                HISTORY_B => self.started.get(),
+                _ => false,
+            };
+        }
         if uri == self.document {
             return !navigation || !self.started.replace(true);
         }
@@ -225,8 +252,27 @@ impl Measurement {
             true
         });
         let state = live.clone();
+        let history = uri == HISTORY_A;
+        if history {
+            let state = live.clone();
+            view.connect_title_notify(move |v| {
+                if state.get()
+                    && let Some(title) = v.title()
+                    && matches!(
+                        title.as_str(),
+                        "history-ready:a:fresh"
+                            | "history-ready:a:restored"
+                            | "history-ready:b:fresh"
+                            | "history-ready:b:restored"
+                    )
+                {
+                    println!("{title}");
+                }
+            });
+        }
         view.connect_load_changed(move |_, event| {
-            if state.get() && event == webkit6::LoadEvent::Finished {
+            // The history controller waits for pageshow, including BFCache restores.
+            if !history && state.get() && event == webkit6::LoadEvent::Finished {
                 println!("loaded")
             }
         });
@@ -278,6 +324,31 @@ impl Measurement {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn history_probe_allows_only_two_documents() {
+        let p = Policy::new(HISTORY_A, true);
+        assert!(!p.accepts(HISTORY_B, true));
+        assert!(p.accepts(HISTORY_A, true));
+        assert!(p.accepts(HISTORY_B, true));
+        assert!(p.accepts(HISTORY_B, false));
+        assert!(p.accepts(HISTORY_A, true));
+        assert!(p.accepts(HISTORY_B, true));
+        for uri in [
+            "http://127.0.0.2:8765/frame",
+            "http://127.0.0.2:8765/history.html?extra",
+            "https://127.0.0.1:8765/history.html",
+            "http://127.0.0.3:8765/history.html",
+            "file:///etc/hosts",
+        ] {
+            assert!(!p.accepts(uri, true));
+            assert!(!p.accepts(uri, false));
+        }
+        let ordinary = Policy::new(HISTORY_A, false);
+        assert!(ordinary.accepts(HISTORY_A, true));
+        assert!(!ordinary.accepts(HISTORY_B, true));
+        assert!(!ordinary.accepts(HISTORY_A, true));
+    }
+
     #[test]
     fn exact_document_once_and_frame_only_in_probe() {
         let doc = "http://127.0.0.1:8765/article.html";
