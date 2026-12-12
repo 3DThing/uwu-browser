@@ -73,3 +73,13 @@ scripts/lab chromium probe
 Команда scripts/lab gtk4 media-test требует ffmpeg с libx264. Она создаёт короткий синтетический фрагмент MP4 и проверяет MediaSource, смену кадров, прокрутку и iframe srcdoc в отдельном сетевом пространстве имён. Звук в тесте выключен.
 
 При запуске браузер определяет светлый или тёмный режим по цвету фона UwU OS и передаёт его WebKit через GTK. Сайты могут учитывать его через CSS prefers-color-scheme. После смены системной темы перезапустите браузер. Собственный выбор темы на сайте может иметь приоритет.
+
+## Анализ изоляции без запуска браузера
+
+~~~bash
+python3 scripts/test_analyze_isolation.py
+scripts/analyze-isolation probe docs/results/gtk4-probe.jsonl
+scripts/analyze-isolation isolation docs/results/isolation.jsonl
+~~~
+
+PASS — раздельные CPU-метки в одном опыте, FAIL — общая метка, UNKNOWN — недостаточно доказательств. Исторические файлы используют только PID, новый формат включает время запуска. Результат не закрывает ISO-01. Для новых отчётов см. [методику](apps/browser/benchmarks/README.md).

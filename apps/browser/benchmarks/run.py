@@ -53,7 +53,8 @@ def renderer_ticks():
         try:
             if (d/"comm").read_text().strip()=="WebKitWebProces" or b"--type=renderer" in (d/"cmdline").read_bytes():
                 fields=(d/"stat").read_text().rpartition(")")[2].split()
-                ticks[d.name]=int(fields[11])+int(fields[12])
+                # Linux stat field 22 is the process start time. Do not merge reused PIDs.
+                ticks[f"{d.name}@{fields[19]}"]=int(fields[11])+int(fields[12])
         except OSError: pass
     return ticks
 

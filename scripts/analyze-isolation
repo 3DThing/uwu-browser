@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Classify one isolated E0 JSONL run; never certify ISO-01."""
+import argparse
+import json
+from pathlib import Path
+import re
+import sys
+
+
+class EvidenceError(ValueError):
+    pass
+
+
+def require(condition, message):
+    if not condition:
+        raise EvidenceError(message)
+
+
+def dominant(ticks, hz):
+    require(type(hz) is int and hz > 0, "invalid clock frequency")
+    require(isinstance(ticks, dict) and ticks, "missing CPU marker")
+    for key, value in ticks.items():
+        require(isinstance(key, str) and re.fullmatch(r"[1-9][0-9]*(?:@[0-9]+)?", key),
+                "invalid process identity")
+        require(type(value) is int and value >= 0, "invalid tick count")
+    scores = sorted(((value / hz, key) for key, value in ticks.items()), reverse=True)
+    require(scores[0][0] > .175 and all(score < .09 for score, _ in scores[1:]),
+            "ambiguous CPU marker")
+    return scores[0][1]
+
+
+def marker(row):
+    return dominant(row["ticks"], row["hz"])
+
+
+def analyze(rows, scenario):
+    require(isinstance(rows, list) and all(isinstance(row, dict) for row in rows),
+            "expected JSON objects")
+    raw = [row for row in rows if "role" in row]
+    summaries = [row for row in rows if "scenario" in row]
+    memory = [row for row in rows if "phase" in row]
+    require(len(raw) + len(summaries) + len(memory) == len(rows), "unexpected record")
+    require(all(row.get("scenario") == scenario for row in summaries), "mixed scenarios")
+    pids = {}
+    extra = {}
+    if scenario in ("probe", "isolation", "isolation-shared"):
+        worker = "shared-worker" if scenario == "isolation-shared" else "worker"
+        require([row["role"] for row in raw] == [worker, "frame", "parent"],
+                "missing, duplicate or out-of-order marker")
+        if scenario == "isolation-shared":
+            require(len(summaries) == 1 and summaries[0].get("confirmed") is True and not memory,
+                    "missing worker confirmation")
+        else:
+            require(not summaries and [(r.get("phase"), r.get("sample")) for r in memory] ==
+                    [("worker-confirmed", 0), ("worker-confirmed", 1)], "incomplete probe")
+            require(len({r.get("engine") for r in memory}) == 1, "mixed engines")
+        pids = {r["role"]: marker(r) for r in raw}
+        sites = ({pids["parent"]}, {pids[worker], pids["frame"]})
+    elif scenario in ("isolation-history", "isolation-service"):
+        count = 4 if scenario == "isolation-history" else 3
+        require(not memory and len(summaries) == count + 1 and
+                summaries[-1].get("completed") is True, "missing completion or visit")
+        visits = summaries[:-1]
+        expected = "abab" if count == 4 else "aba"
+        require([(v.get("visit"), v.get("site")) for v in visits] ==
+                list(enumerate(expected, 1)), "unexpected visit sequence")
+        expected_raw = []
+        for i, v in enumerate(visits, 1):
+            site = v["site"]
+            if count == 4:
+                state = v.get("state")
+                require(state in ("fresh", "restored") and (i > 2 or state == "fresh"),
+                        "invalid pageshow state")
+                role = f"history-{site}-{state}"
+                expected_raw.append((role, v["ticks"], v["hz"]))
+                pids[str(i)] = marker(v)
+            else:
+                require(v.get("clean_before") is True and v.get("controlled_fetch") is True,
+                        "service worker checks not confirmed")
+                roles = [f"service-{site}-{kind}" for kind in ("page", "worker")]
+                require(set(v["ticks"]) == set(roles), "missing service worker marker")
+                for role in roles:
+                    ticks = v["ticks"][role]
+                    expected_raw.append((role, ticks, v["hz"]))
+                    pids[f"{i}:{role}"] = dominant(ticks, v["hz"])
+        require([(r["role"], r["ticks"], r["hz"]) for r in raw] == expected_raw,
+                "raw markers do not match visits")
+        if count == 4:
+            back, forward = (v["state"] == "restored" for v in visits[2:])
+            require(summaries[-1].get("bfcache_back") is back and
+                    summaries[-1].get("bfcache_forward") is forward, "inconsistent BFCache summary")
+            extra = {"bfcache_back": back, "bfcache_forward": forward}
+            sites = ({pids["1"], pids["3"]}, {pids["2"], pids["4"]})
+        else:
+            sites = tuple({pid for key, pid in pids.items() if key.startswith(f"{i}:")}
+                          for i in (1, 2))
+            extra = {"clean_session_observed": True}
+    else:
+        raise EvidenceError("unknown scenario")
+    identities = {"@" in pid for pid in pids.values()}
+    require(len(identities) == 1, "mixed process identity formats")
+    shared = sorted(sites[0] & sites[1])
+    if shared:
+        status, reason = "FAIL", "same process marker on different sites"
+    elif scenario == "isolation-history" and not (extra["bfcache_back"] and extra["bfcache_forward"]):
+        status, reason = "UNKNOWN", "BFCache not observed in both directions"
+    else:
+        status, reason = "PASS", "distinct process markers in this sample"
+    return dict(status=status, reason=reason, processes=pids, shared=shared,
+                identity="pid+starttime" if True in identities else "legacy-pid-only", **extra)
+
+
+def report(rows, scenario):
+    try:
+        result = analyze(rows, scenario)
+    except (EvidenceError, KeyError, TypeError, ValueError) as error:
+        result = dict(status="UNKNOWN", reason=str(error))
+    return dict(scenario=scenario, scope="E0 sample only; not ISO-01 certification", **result)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("scenario", choices=("probe", "isolation", "isolation-shared",
+                                            "isolation-history", "isolation-service"))
+    parser.add_argument("file", type=Path)
+    args = parser.parse_args()
+    try:
+        rows = [json.loads(line) for line in args.file.read_text().splitlines() if line.strip()]
+        result = report(rows, args.scenario)
+    except (OSError, UnicodeError, ValueError) as error:
+        result = dict(scenario=args.scenario, status="UNKNOWN", reason=str(error))
+    print(json.dumps(result, ensure_ascii=False))
+    return {"PASS": 0, "FAIL": 1, "UNKNOWN": 2}[result["status"]]
+
+
+if __name__ == "__main__":
+    sys.exit(main())
