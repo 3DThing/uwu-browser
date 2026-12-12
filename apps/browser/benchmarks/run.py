@@ -3,17 +3,23 @@ from pathlib import Path
 
 engine = sys.argv[1]
 mode = sys.argv[2] if len(sys.argv)>2 else "quick"
-assert mode in ("quick","probe","full","privacy","manual","isolation","local")
+assert mode in ("quick","probe","full","privacy","manual","isolation","isolation-shared","local")
 interfaces = [line.split(":")[0].strip() for line in Path("/proc/net/dev").read_text().splitlines()[2:]]
 if interfaces != ["lo"]:
     raise SystemExit("Expected an isolated loopback namespace")
 confirmed = threading.Event()
+shared_error = threading.Event()
 hits = {path:threading.Event() for path in ("/blocked","/marker","/denied","/granted")}
 files = {"/"+p.name:p.read_bytes() for p in Path(".").iterdir()
          if p.suffix in (".html",".js") or p.name=="frame"}
 for path in hits: files[path]=b"ok"
 files["/tick"]=b"ok"
 files["/confirmed"]=b"ok"
+if mode == "isolation-shared":
+    if engine != "gtk4":
+        raise SystemExit("Use scripts/lab gtk4 isolation-shared")
+    files["/frame"]=files["/shared-frame.html"]
+    files["/shared-error"]=b"error"
 audio=io.BytesIO()
 with wave.open(audio,"wb") as w:
     w.setparams((1,1,8000,0,"NONE",""))
@@ -61,9 +67,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path not in files: return self.send_error(404)
         if self.path in hits: hits[self.path].set()
         if self.path=="/confirmed": confirmed.set()
+        if self.path=="/shared-error": shared_error.set()
         body=files[self.path]
         self.send_response(200)
-        self.send_header("Content-Type",{"/pulse.js":"text/javascript","/worker.js":"text/javascript","/tone.wav":"audio/wav"}.get(self.path,"text/html; charset=utf-8"))
+        self.send_header("Content-Type",{"/pulse.js":"text/javascript","/worker.js":"text/javascript","/shared-worker.js":"text/javascript","/tone.wav":"audio/wav"}.get(self.path,"text/html; charset=utf-8"))
         if local:
             self.send_header("Content-Security-Policy",
                 "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; "
@@ -157,11 +164,17 @@ try:
             assert hits["/blocked"].is_set()==(cmd==b"u")
             print(json.dumps({path:hit.is_set() for path,hit in hits.items()}))
             expect(b"closed",b"c")
-    elif mode in ("probe","isolation"):
-        assert mode!="isolation" or engine=="gtk4"
-        if not chrome: expect(b"loaded",b"i" if mode=="isolation" else b"p")
-        if not confirmed.wait(12): raise TimeoutError("worker")
-        measure("worker-confirmed")
+    elif mode in ("probe","isolation","isolation-shared"):
+        assert mode=="probe" or engine=="gtk4"
+        if not chrome: expect(b"loaded",b"i" if mode!="probe" else b"p")
+        if not confirmed.wait(12):
+            if shared_error.is_set():
+                raise RuntimeError("SharedWorker unavailable or failed in cross-site iframe")
+            raise TimeoutError("worker")
+        if mode=="isolation-shared":
+            print(json.dumps(dict(engine=engine, scenario=mode, confirmed=True)))
+        else:
+            measure("worker-confirmed")
         if not chrome:
             expect(b"terminated",b"x")
             expect(b"closed",b"c")

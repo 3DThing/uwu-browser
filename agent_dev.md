@@ -27,3 +27,6 @@ E0. Исходно три документа, без Git, кода, CI, тем �
 
 ## LAB-SCHEME
 Вместо растягиваемой пустой области растягивается сам Notebook. В integration до создания окна устанавливается gtk-interface-color-scheme по яркости фона, для GTK ниже 4.20 используется gtk-application-prefer-dark-theme. Пройдены fmt, test (7), clippy, release. Два запуска media-test на headless cage с ShadowPink и подставленной палитрой BlueSea подтвердили ширину панели и prefers-color-scheme через matchMedia. Настройки рабочего стола не изменялись.
+
+## ISO-E0 · SharedWorker
+Добавлен автономный сценарий `isolation-shared` с тем же верхним документом и отдельной реализацией iframe/SharedWorker. Сохранены исходный probe, экспериментальный флаг и ограничения sandbox. Сценарий не запускает серии замеров. Результатов WebKit/Wayland нет: среда редактирования не располагает сборкой и Wayland. ISO-01 не закрыт.

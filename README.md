@@ -53,6 +53,7 @@ cargo build --locked --release
 cc -O2 -Wall -Werror apps/browser/benchmarks/gtk3.c -o target/gtk3 $(pkg-config --libs --cflags webkit2gtk-4.1)
 scripts/lab gtk4
 scripts/lab gtk4 probe
+scripts/lab gtk4 isolation-shared # отдельный эксперимент SharedWorker
 scripts/lab gtk4 privacy
 scripts/lab gtk3
 scripts/lab gtk3 probe

@@ -1,0 +1,23 @@
+<!doctype html><script src="/pulse.js"></script>
+<script>
+(async () => {
+  try {
+    const worker = new SharedWorker("/shared-worker.js");
+    const report = () => fetch("/shared-error");
+    worker.addEventListener("error", report, {once: true});
+    worker.port.addEventListener("messageerror", report, {once: true});
+    worker.port.onmessage = async e => {
+      if (e.data !== "ready") {
+        await report();
+        return;
+      }
+      await pulse("frame");
+      parent.postMessage("ready", "http://127.0.0.1:8765");
+      worker.port.close();
+    };
+    worker.port.start();
+  } catch {
+    await fetch("/shared-error");
+  }
+})();
+</script>
