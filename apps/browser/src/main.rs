@@ -121,6 +121,31 @@ fn main() {
                     stack.set_visible_child(&view);
                     views.push(engine::Measurement::open(view, uri, false));
                 }
+                b'1'..=b'5' if views.len() < 5 => {
+                    let phase = match cmd[0] {
+                        b'1' => "a-first",
+                        b'2' => "a-repeat",
+                        b'3' => "b-first",
+                        b'4' => "a-final",
+                        _ => "b-repeat",
+                    };
+                    let profile = if matches!(cmd[0], b'3' | b'5') {
+                        &mut second_session
+                    } else {
+                        &mut session
+                    };
+                    let uri = format!("http://cache.uwu-dns.test:8765/dns.html?phase={phase}");
+                    let Some(view) = profile
+                        .get_or_insert_with(engine::Session::ephemeral)
+                        .create(&uri, Some(true))
+                    else {
+                        println!("unavailable");
+                        return glib::ControlFlow::Continue;
+                    };
+                    stack.add_child(&view);
+                    stack.set_visible_child(&view);
+                    views.push(engine::Measurement::open(view, uri, false));
+                }
                 b'n' | b'b' | b'g' => {
                     if !views
                         .last()

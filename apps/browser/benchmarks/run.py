@@ -5,11 +5,11 @@ from urllib.parse import parse_qs, urlsplit
 
 engine = sys.argv[1]
 mode = sys.argv[2] if len(sys.argv)>2 else "quick"
-assert mode in ("quick","probe","full","privacy","manual","isolation","isolation-shared","isolation-history","isolation-service","isolation-psl","isolation-redirect","isolation-session","isolation-storage","local")
+assert mode in ("quick","probe","full","privacy","manual","isolation","isolation-shared","isolation-history","isolation-service","isolation-psl","isolation-redirect","isolation-session","isolation-storage","isolation-dns","local")
 interfaces = [line.split(":")[0].strip() for line in Path("/proc/net/dev").read_text().splitlines()[2:]]
 if interfaces != ["lo"]:
     raise SystemExit("Expected an isolated loopback namespace")
-if mode in ("isolation-history", "isolation-service", "isolation-psl", "isolation-redirect", "isolation-session", "isolation-storage") and engine != "gtk4":
+if mode in ("isolation-history", "isolation-service", "isolation-psl", "isolation-redirect", "isolation-session", "isolation-storage", "isolation-dns") and engine != "gtk4":
     raise SystemExit(f"Use scripts/lab gtk4 {mode}")
 history_events = queue.Queue()
 history_marks = {}
@@ -41,6 +41,8 @@ session_phases = ("a-seed", "a-read", "b-seed", "b-read", "a-final")
 session_events = queue.Queue()
 storage_phases = session_phases + ("fresh",)
 storage_events = queue.Queue()
+dns_phases = ("a-first", "a-repeat", "b-first", "a-final", "b-repeat")
+dns_events = queue.Queue()
 session_lock = threading.Lock()
 session_hits = 0
 
@@ -161,7 +163,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.session_response("ok")
         return self.send_error(404)
 
+    def dns_get(self):
+        if self.headers.get("Host") != "cache.uwu-dns.test:8765":
+            return self.send_error(404)
+        parts = urlsplit(self.path)
+        query = parse_qs(parts.query, keep_blank_values=True)
+        destination = self.connection.getsockname()[0]
+        if (parts.path != "/dns.html" or set(query) != {"phase"} or
+                len(query["phase"]) != 1 or query["phase"][0] not in dns_phases or
+                destination not in ("127.0.0.2", "127.0.0.3")):
+            return self.send_error(404)
+        dns_events.put((query["phase"][0], destination))
+        # HTTP/1.0, explicit close and no-store: no cached HTTP document or keepalive.
+        self.close_connection = True
+        return self.session_response("<!doctype html><title>DNS fixture</title><p>DNS fixture</p>",
+                                     mime="text/html; charset=utf-8")
+
     def do_GET(self):
+        if mode == "isolation-dns":
+            return self.dns_get()
         if mode == "isolation-storage":
             return self.storage_get()
         if mode == "isolation-session":
@@ -284,6 +304,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+if mode == "isolation-dns":
+    from dns_fixture import Resolver
+    try:
+        resolver = Resolver()
+    except OSError as error:
+        raise SystemExit(f"DNS fixture cannot bind isolated UDP port 53: {error}") from error
+    threading.Thread(target=resolver.serve_forever, daemon=True).start()
+
 server=http.server.ThreadingHTTPServer(("127.0.0.1" if local else "0.0.0.0",8765),Handler)
 threading.Thread(target=server.serve_forever,daemon=True).start()
 
@@ -382,6 +410,22 @@ try:
             assert hits["/blocked"].is_set()==(cmd==b"u")
             print(json.dumps({path:hit.is_set() for path,hit in hits.items()}))
             expect(b"closed",b"c")
+    elif mode=="isolation-dns":
+        for cmd, phase in zip(b"12345", dns_phases):
+            before = resolver.count()
+            if phase == "a-repeat":
+                resolver.set_address("127.0.0.3")
+            expect(b"loaded", bytes([cmd]))
+            try:
+                actual, destination = dns_events.get(timeout=10)
+            except queue.Empty as error:
+                raise TimeoutError(f"DNS observation: {phase}") from error
+            if actual != phase:
+                raise RuntimeError(f"Unexpected DNS phase: {actual}")
+            print(json.dumps(dict(scenario=mode, phase=phase, destination=destination,
+                                  queries=resolver.count() - before)))
+        expect(b"closed", b"c")
+        print(json.dumps(dict(scenario=mode, completed=True)))
     elif mode=="isolation-storage":
         for cmd, phase in zip((b"K", b"L", b"M", b"O", b"V", b"Z"), storage_phases):
             if phase == "fresh":
