@@ -8,7 +8,7 @@ use std::{
 
 fn main() -> ExitCode {
     if env::args_os().len() != 1 {
-        eprintln!("Внешние адреса отключены в лабораторной сборке.");
+        eprintln!("Запустите браузер без аргументов.");
         return ExitCode::from(2);
     }
     let Ok(exe) = env::current_exe() else {
@@ -24,7 +24,7 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
     let error = Command::new(root.join("scripts/lab"))
-        .args(["gtk4", "local"])
+        .args(["gtk4", "online"])
         .env_remove("BASH_ENV")
         .env_remove("ENV")
         .env_remove("LD_LIBRARY_PATH")

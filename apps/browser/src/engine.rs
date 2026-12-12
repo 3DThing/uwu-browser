@@ -1,4 +1,4 @@
-//! WebKit ownership and policy for the isolated E0 fixture server only.
+//! WebKit ownership and policy for web and fixture views.
 use gtk4::glib;
 use std::{cell::Cell, rc::Rc};
 use webkit6::{PolicyDecisionType as Decision, WebView, prelude::*};
@@ -22,6 +22,19 @@ impl Session {
     }
 
     pub fn create(&self, uri: &str, probe: Option<bool>) -> Option<WebView> {
+        self.build(Some(uri), probe, |_| {})
+    }
+
+    pub fn web(&self, open: impl Fn(&str) + 'static) -> Option<WebView> {
+        self.build(None, Some(true), open)
+    }
+
+    fn build(
+        &self,
+        fixture: Option<&str>,
+        probe: Option<bool>,
+        open: impl Fn(&str) + 'static,
+    ) -> Option<WebView> {
         let settings = webkit6::Settings::builder()
             .enable_webrtc(false)
             .enable_media_stream(false)
@@ -35,6 +48,13 @@ impl Session {
             .javascript_can_open_windows_automatically(false)
             .media_playback_requires_user_gesture(true)
             .build();
+        if fixture.is_none() {
+            settings.set_enable_media(true);
+            settings.set_enable_mediasource(true);
+            settings.set_enable_media_capabilities(true);
+            settings.set_media_playback_allows_inline(true);
+            settings.set_enable_smooth_scrolling(false);
+        }
         if let Some(experimental) = probe {
             let mut enabled = false;
             if let Some(features) = webkit6::Settings::all_features() {
@@ -80,7 +100,53 @@ impl Session {
         view.connect_enter_fullscreen(|_| true);
         view.connect_script_dialog(|_, _| true);
         view.connect_show_notification(|_, _| true);
-        view.connect_load_failed_with_tls_errors(|_, _, _, _| true);
+        if fixture.is_some() {
+            view.connect_load_failed_with_tls_errors(|_, _, _, _| true);
+        }
+        let Some(uri) = fixture else {
+            view.connect_decide_policy(move |_, decision, kind| {
+                if kind == Decision::NewWindowAction {
+                    let link = decision
+                        .downcast_ref::<webkit6::NavigationPolicyDecision>()
+                        .and_then(|d| d.navigation_action())
+                        .filter(|a| {
+                            a.is_user_gesture()
+                                && a.navigation_type() == webkit6::NavigationType::LinkClicked
+                        })
+                        .and_then(|a| a.request())
+                        .filter(|r| r.http_method().as_deref() == Some("GET"))
+                        .and_then(|r| r.uri())
+                        .filter(|uri| crate::address::is_web(uri));
+                    decision.ignore();
+                    if let Some(uri) = link {
+                        open(&uri);
+                    }
+                    return true;
+                }
+                let allowed = match kind {
+                    Decision::NavigationAction => decision
+                        .downcast_ref::<webkit6::NavigationPolicyDecision>()
+                        .and_then(|d| d.navigation_action())
+                        .and_then(|a| a.request())
+                        .and_then(|r| r.uri())
+                        .is_some_and(|uri| {
+                            matches!(uri.as_str(), "about:blank" | "about:srcdoc")
+                                || crate::address::is_web(&uri)
+                        }),
+                    Decision::Response => decision
+                        .downcast_ref::<webkit6::ResponsePolicyDecision>()
+                        .is_some_and(|r| r.is_mime_type_supported()),
+                    _ => false,
+                };
+                if allowed {
+                    decision.use_()
+                } else {
+                    decision.ignore()
+                }
+                true
+            });
+            return Some(view);
+        };
         let policy = Policy::new(uri, probe.is_some());
         view.connect_decide_policy(move |_, decision, kind| {
             let allowed = match kind {

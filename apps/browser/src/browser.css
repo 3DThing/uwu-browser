@@ -1,0 +1,86 @@
+/* PinkPie palette, with a continuous active tab and toolbar. */
+@define-color rail mix(@uwu_chrome, black, 0.12);
+@define-color hover alpha(@uwu_ink, 0.10);
+@define-color field mix(@uwu_surface, @uwu_ink, 0.08);
+window.uwu, .uwu .titlebar, .uwu decoration, .browser,
+.browser > header, .browser > header tabs, .browser > header tab {
+  background: @uwu_surface;
+  color: @uwu_ink;
+  font: 13px "Noto Sans", sans-serif;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+  margin: 0;
+}
+.uwu .titlebar, .uwu .strip, .strip .browser,
+.browser > header, .browser > header tabs {
+  background: @rail;
+  min-height: 0;
+}
+.strip { padding: 4px 8px 0; }
+.uwu windowcontrols { padding: 0 0 4px; }
+.uwu button, .uwu windowcontrols button image {
+  padding: 0;
+  background: transparent;
+  border: none;
+  color: @uwu_ink;
+  box-shadow: none;
+  text-shadow: none;
+  border-radius: 16px;
+  min-width: 30px;
+  min-height: 30px;
+}
+.uwu windowcontrols button image { min-width: 16px; min-height: 16px; }
+.uwu windowcontrols button { margin: 0 1px; }
+.strip > button { margin-bottom: 4px; }
+.uwu button:hover, .browser > header tab:hover { background: @hover; }
+.uwu windowcontrols button.close:hover { background: #c5374c; color: white; }
+.uwu button:active { background: alpha(@uwu_accent, 0.22); }
+.uwu button:disabled { opacity: 0.38; }
+.browser > header tab {
+  background: transparent;
+  border-radius: 12px 12px 0 0;
+  padding: 0 8px 0 13px;
+  margin: 0 1px;
+  min-height: 34px;
+}
+.browser > header tab:checked { background: @uwu_chrome; }
+.browser > header tab:checked image:first-child { color: @uwu_accent; }
+.browser tab button.flat { min-width: 22px; min-height: 22px; margin: 6px 0; }
+.tools { background: @uwu_chrome; padding: 5px 10px 6px; }
+.browser entry {
+  min-height: 32px;
+  background: @uwu_surface;
+  color: @uwu_ink;
+  border-radius: 18px;
+  border: none;
+  box-shadow: none;
+  padding: 0 14px;
+  caret-color: @uwu_accent;
+}
+.browser entry image { margin-right: 9px; }
+.browser entry placeholder { color: alpha(@uwu_ink, 0.72); }
+.browser entry.search {
+  background: @field;
+  padding: 0 18px;
+  min-height: 46px;
+  border-radius: 24px;
+  font-size: 15px;
+}
+.browser entry:focus-within, .uwu button:focus-visible {
+  outline: 1px solid alpha(@uwu_accent, 0.8);
+  outline-offset: -1px;
+}
+.brand { font-size: 34px; font-weight: 700; letter-spacing: -1px; }
+.profile { margin: 0 6px; color: @uwu_accent; }
+.uwu button.shortcut { min-width: 88px; padding: 12px 2px; font-size: 12px; }
+.glyph {
+  background: @field;
+  color: @uwu_accent;
+  font-size: 17px;
+  font-weight: 700;
+  min-height: 44px;
+  min-width: 44px;
+  border-radius: 22px;
+}
+.warning { background: @field; color: @uwu_ink; padding: 8px; }

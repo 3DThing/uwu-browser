@@ -1,4 +1,6 @@
 #![forbid(unsafe_code)]
+mod address;
+mod browser;
 mod engine;
 mod integration;
 mod navigation;
@@ -13,6 +15,10 @@ fn main() {
         std::process::exit(2);
     }
     gtk4::init().expect("Wayland");
+    if integration::online() {
+        browser::run();
+        return;
+    }
     if std::env::var("UWU_LAB_MODE").as_deref() == Ok("local") {
         ui::run();
         return;

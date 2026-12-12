@@ -1,0 +1,14 @@
+#!/bin/bash
+# Add signed Arch codecs to the lab overlay only.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p target/media
+cd target/media
+pkg=gst-libav
+url=$(pacman -Sp --print-format '%l' "$pkg" | grep "/$pkg-[0-9]")
+[[ $url == https://* && $url != *$'\n'* ]]
+curl -fsSL "$url" -o "$pkg.pkg"
+curl -fsSL "$url.sig" -o "$pkg.sig"
+pacman-key --verify "$pkg.sig" "$pkg.pkg"
+dir=usr/lib/gstreamer-1.0
+bsdtar -xf gst-libav.pkg "$dir/libgstlibav.so"

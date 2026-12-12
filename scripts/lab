@@ -10,14 +10,52 @@ fi
 case ${1:-} in
  gtk4) binary=target/release/uwu-browser-ui
  [[ -x "$binary" ]] || { echo "Run cargo build --release --locked first" >&2; exit 1; }
+ overlay=(--overlay-src /usr/lib)
  if [[ ! -e /usr/lib/libwebkitgtk-6.0.so.4 ]]; then
     [[ -r target/usr/lib/libwebkitgtk-6.0.so.4 ]] || { echo "Missing WebKitGTK 6.0. See scripts/local-webkit" >&2; exit 1; }
-    extra+=(--overlay-src /usr/lib --overlay-src "$PWD/target/usr/lib" --ro-overlay /usr/lib)
+    overlay+=(--overlay-src "$PWD/target/usr/lib")
+ fi
+ if [[ ${2:-} == online* || ${2:-} == media-test ]]; then
+    codec=/usr/lib/gstreamer-1.0/libgstlibav.so
+    if [[ ! -e $codec && -f target/media$codec ]]; then
+        overlay+=(--overlay-src "$PWD/target/media/usr/lib")
+    fi
+ fi
+ if (( ${#overlay[@]} > 2 )); then
+    extra+=("${overlay[@]}" --ro-overlay /usr/lib)
  fi;;
  gtk3) binary=target/gtk3;;
  chromium) binary=/usr/lib/chromium/chromium;;
  *) exit 2;;
 esac
+command=(python3 -u run.py "$@")
+if [[ $# == 2 && $1 == gtk4 && ( $2 == media-test || $2 == online || $2 == online-test ) ]]; then
+    # Never run the benchmark HTTP server on the host network.
+    command=(/browser)
+    extra+=(--setenv UWU_PALETTE "$(python3 -I scripts/integration-theme.py)")
+    if [[ -S ${XDG_RUNTIME_DIR}/pulse/native ]]; then
+        extra+=(--ro-bind "$XDG_RUNTIME_DIR/pulse/native" /run/lab/pulse/native
+            --setenv PULSE_SERVER unix:/run/lab/pulse/native)
+    fi
+    if [[ $2 != online ]]; then
+        source env.sh
+        binary=$(cargo test --locked --bin uwu-browser-ui --no-run --message-format=json |
+            python3 -c 'import json,sys; print(next(o["executable"] for o in map(json.loads,sys.stdin) if o.get("executable")))')
+        command=(/browser --ignored --nocapture --exact browser::online_window)
+    fi
+    if [[ $2 == media-test ]]; then
+        mkdir -p target/fixture
+        ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=320x180:rate=24 -f lavfi -i anullsrc \
+            -t 4 -c:v libx264 -preset ultrafast -c:a aac -movflags +frag_keyframe+empty_moov+default_base_moof target/fixture/sample.mp4
+        extra+=(--ro-bind "$PWD/target/fixture" /fixture --setenv UWU_MEDIA_TEST 1 --setenv UWU_LAB_MODE online)
+        command=(python3 media-test.py "${command[@]}")
+    else
+        extra+=(--share-net --setenv UWU_LAB_MODE online
+            --ro-bind /etc/resolv.conf /etc/resolv.conf --ro-bind /etc/hosts /etc/hosts
+            --ro-bind /etc/ssl/certs /etc/ssl/certs --ro-bind-try /etc/ssl/cert.pem /etc/ssl/cert.pem
+            --ro-bind-try /etc/ca-certificates/extracted /etc/ca-certificates/extracted)
+    fi
+fi
 exec bwrap --die-with-parent --unshare-all --new-session --clearenv \
  --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib /lib64 \
  --ro-bind /etc/fonts /etc/fonts --ro-bind /etc/passwd /etc/passwd --ro-bind /etc/group /etc/group \
@@ -28,4 +66,4 @@ exec bwrap --die-with-parent --unshare-all --new-session --clearenv \
  --setenv XDG_RUNTIME_DIR /run/lab --setenv WAYLAND_DISPLAY wayland-0 \
  --setenv HOME /tmp/user --setenv PATH /usr/bin --setenv LANG C.UTF-8 --setenv GDK_BACKEND wayland \
  --ro-bind apps/browser/benchmarks /bench --ro-bind "$binary" /browser "${extra[@]}" \
- --chdir /bench dbus-run-session -- python3 -u run.py "$@"
+ --chdir /bench dbus-run-session -- "${command[@]}"
