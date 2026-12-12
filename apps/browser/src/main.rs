@@ -56,11 +56,11 @@ fn main() {
                 cmd[0] = b'q'
             }
             match cmd[0] {
-                b'a' | b'i' | b'p' | b'f' | b'u' | b'h' | b's' | b'd'
-                    if views.len() < 5 && (!matches!(cmd[0], b'h' | b'd') || views.is_empty()) =>
+                b'a' | b'i' | b'p' | b'f' | b'u' | b'h' | b's' | b'd' | b'j'
+                    if views.len() < 5 && (!matches!(cmd[0], b'h' | b'd' | b'j') || views.is_empty()) =>
                 {
                     let probe = match cmd[0] {
-                        b'i' | b'h' | b's' | b'd' => Some(true),
+                        b'i' | b'h' | b's' | b'd' | b'j' => Some(true),
                         b'p' => Some(false),
                         _ => None,
                     };
@@ -69,6 +69,7 @@ fn main() {
                         b'f' | b'u' => "privacy.html",
                         b'h' => "history.html",
                         b's' => "service.html",
+                        b'j' => "redirect-a.html",
                         _ => "article.html",
                     };
                     let uri = if cmd[0] == b'd' {

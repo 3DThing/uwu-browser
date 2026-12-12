@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Redirect fixture A</title>
+<script src="/pulse.js"></script>
+<script>
+(async () => {
+  if (location.origin !== "http://127.0.0.1:8765") return;
+  await pulse("redirect-a");
+  location.assign("/redirect-start");
+})();
+</script>

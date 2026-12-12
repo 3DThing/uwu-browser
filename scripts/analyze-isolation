@@ -56,6 +56,28 @@ def analyze(rows, scenario):
             require(len({r.get("engine") for r in memory}) == 1, "mixed engines")
         pids = {r["role"]: marker(r) for r in raw}
         sites = ({pids["parent"]}, {pids[worker], pids["frame"]})
+    elif scenario == "isolation-redirect":
+        require(not memory and len(summaries) == 1 and
+                summaries[0].get("completed") is True and
+                summaries[0].get("blocked") is True, "missing redirect policy confirmation")
+        requests = summaries[0]["requests"]
+        require(isinstance(requests, list), "invalid redirect request log")
+        forbidden = "127.0.0.4:8765/redirect-forbidden"
+        if forbidden in requests:
+            return dict(status="FAIL", reason="forbidden destination received a request",
+                        requests=requests, blocked=True)
+        require(requests == [
+            "127.0.0.1:8765/redirect-a.html",
+            "127.0.0.1:8765/redirect-start",
+            "127.0.0.2:8765/redirect-hop",
+            "127.0.0.3:8765/redirect-c.html",
+            "127.0.0.3:8765/redirect-block",
+        ], "unexpected redirect request sequence")
+        require([r["role"] for r in raw] == ["redirect-a", "redirect-c"],
+                "missing or duplicate redirect marker")
+        pids = {r["role"]: marker(r) for r in raw}
+        sites = ({pids["redirect-a"]}, {pids["redirect-c"]})
+        extra = {"blocked": True, "requests": requests}
     elif scenario == "isolation-psl":
         groups = {
             "psl-sibling": "alpha",
@@ -143,7 +165,8 @@ def report(rows, scenario):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scenario", choices=("probe", "isolation", "isolation-shared",
-                                            "isolation-history", "isolation-service", "isolation-psl"))
+                                            "isolation-history", "isolation-service", "isolation-psl",
+                                            "isolation-redirect"))
     parser.add_argument("file", type=Path)
     args = parser.parse_args()
     try:

@@ -4,11 +4,11 @@ import queue
 
 engine = sys.argv[1]
 mode = sys.argv[2] if len(sys.argv)>2 else "quick"
-assert mode in ("quick","probe","full","privacy","manual","isolation","isolation-shared","isolation-history","isolation-service","isolation-psl","local")
+assert mode in ("quick","probe","full","privacy","manual","isolation","isolation-shared","isolation-history","isolation-service","isolation-psl","isolation-redirect","local")
 interfaces = [line.split(":")[0].strip() for line in Path("/proc/net/dev").read_text().splitlines()[2:]]
 if interfaces != ["lo"]:
     raise SystemExit("Expected an isolated loopback namespace")
-if mode in ("isolation-history", "isolation-service", "isolation-psl") and engine != "gtk4":
+if mode in ("isolation-history", "isolation-service", "isolation-psl", "isolation-redirect") and engine != "gtk4":
     raise SystemExit(f"Use scripts/lab gtk4 {mode}")
 history_events = queue.Queue()
 history_marks = {}
@@ -25,6 +25,17 @@ psl_roles = {
 }
 psl_marks = {}
 psl_events = queue.Queue()
+redirect_lock = threading.Lock()
+redirect_hits = []
+redirect_routes = {
+    ("127.0.0.1:8765", "/redirect-start"): (302, "http://127.0.0.2:8765/redirect-hop"),
+    ("127.0.0.2:8765", "/redirect-hop"): (307, "http://127.0.0.3:8765/redirect-c.html"),
+    ("127.0.0.3:8765", "/redirect-block"): (302, "http://127.0.0.4:8765/redirect-forbidden"),
+}
+redirect_documents = {
+    ("127.0.0.1:8765", "/redirect-a.html"): "a",
+    ("127.0.0.3:8765", "/redirect-c.html"): "c",
+}
 confirmed = threading.Event()
 shared_error = threading.Event()
 hits = {path:threading.Event() for path in ("/blocked","/marker","/denied","/granted")}
@@ -74,6 +85,28 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if local and (self.headers.get("Host")!="127.0.0.1:8765" or self.path not in files):
             return self.send_error(404)
+        if mode == "isolation-redirect":
+            host = self.headers.get("Host")
+            key = (host, self.path)
+            forbidden = ("127.0.0.4:8765", "/redirect-forbidden")
+            if key in redirect_routes or key in redirect_documents or key == forbidden:
+                with redirect_lock:
+                    redirect_hits.append(host + self.path)
+            if key == forbidden:
+                return self.send_error(403)
+            if key in redirect_routes:
+                code, target = redirect_routes[key]
+                self.send_response(code)
+                self.send_header("Location", target)
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            site = {"127.0.0.1:8765": "a", "127.0.0.3:8765": "c"}.get(host)
+            if key not in redirect_documents and (
+                    site is None or self.path not in {"/pulse.js",
+                    f"/start/redirect-{site}", f"/end/redirect-{site}"}):
+                return self.send_error(404)
         if mode == "isolation-psl":
             role = psl_roles.get(self.headers.get("Host"))
             if role is None:
@@ -266,6 +299,13 @@ try:
             assert hits["/blocked"].is_set()==(cmd==b"u")
             print(json.dumps({path:hit.is_set() for path,hit in hits.items()}))
             expect(b"closed",b"c")
+    elif mode=="isolation-redirect":
+        expect(b"redirect-blocked", b"j")
+        expect(b"closed", b"c")
+        with redirect_lock:
+            requests = list(redirect_hits)
+        print(json.dumps(dict(scenario=mode, completed=True, blocked=True,
+                              requests=requests)))
     elif mode=="isolation-psl":
         expect(b"loaded", b"d")
         try:

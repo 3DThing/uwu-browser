@@ -52,6 +52,18 @@ def psl():
         dict(scenario="isolation-psl", completed=True, dom_isolated=True)]
 
 
+def redirect(same=False):
+    return [mark("redirect-a", "10@100"),
+            mark("redirect-c", "10@100" if same else "20@100"),
+            dict(scenario="isolation-redirect", completed=True, blocked=True, requests=[
+                "127.0.0.1:8765/redirect-a.html",
+                "127.0.0.1:8765/redirect-start",
+                "127.0.0.2:8765/redirect-hop",
+                "127.0.0.3:8765/redirect-c.html",
+                "127.0.0.3:8765/redirect-block",
+            ])]
+
+
 class AnalyzeTests(unittest.TestCase):
     def status(self, rows, scenario):
         return analyzer.report(rows, scenario)["status"]
@@ -97,6 +109,21 @@ class AnalyzeTests(unittest.TestCase):
         rows = psl()
         rows[-1]["dom_isolated"] = False
         self.assertEqual(self.status(rows, "isolation-psl"), "UNKNOWN")
+
+    def test_redirect(self):
+        self.assertEqual(self.status(redirect(), "isolation-redirect"), "PASS")
+        self.assertEqual(self.status(redirect(same=True), "isolation-redirect"), "FAIL")
+
+    def test_redirect_forbidden_request(self):
+        rows = redirect()
+        rows[-1]["requests"].append("127.0.0.4:8765/redirect-forbidden")
+        self.assertEqual(self.status(rows, "isolation-redirect"), "FAIL")
+
+    def test_redirect_incomplete(self):
+        rows = redirect()
+        rows[-1]["requests"].pop(2)
+        self.assertEqual(self.status(rows, "isolation-redirect"), "UNKNOWN")
+        self.assertEqual(self.status(redirect()[:-1], "isolation-redirect"), "UNKNOWN")
 
     def test_pid_reuse(self):
         rows = probe()

@@ -13,6 +13,13 @@ const PSL_FRAMES: [&str; 6] = [
     "http://uwu-e0-b.github.io:8765/psl-frame.html",
 ];
 
+const REDIRECT_A: &str = "http://127.0.0.1:8765/redirect-a.html";
+const REDIRECT_START: &str = "http://127.0.0.1:8765/redirect-start";
+const REDIRECT_HOP: &str = "http://127.0.0.2:8765/redirect-hop";
+const REDIRECT_C: &str = "http://127.0.0.3:8765/redirect-c.html";
+const REDIRECT_BLOCK: &str = "http://127.0.0.3:8765/redirect-block";
+const REDIRECT_FORBIDDEN: &str = "http://127.0.0.4:8765/redirect-forbidden";
+
 const HISTORY_A: &str = "http://127.0.0.1:8765/history.html";
 const HISTORY_B: &str = "http://127.0.0.2:8765/history.html";
 
@@ -177,9 +184,11 @@ impl Session {
                 Decision::NavigationAction => decision
                     .downcast_ref::<webkit6::NavigationPolicyDecision>()
                     .and_then(|d| d.navigation_action())
-                    .filter(|action| !action.is_redirect())
-                    .and_then(|action| action.request())
-                    .is_some_and(|request| policy.request(&request, true)),
+                    .is_some_and(|action| {
+                        action.request().is_some_and(|request| {
+                            policy.navigation(&request, action.is_redirect())
+                        })
+                    }),
                 Decision::Response => decision
                     .downcast_ref::<webkit6::ResponsePolicyDecision>()
                     .is_some_and(|d| {
@@ -207,6 +216,7 @@ struct Policy {
     document: String,
     probe: bool,
     started: Cell<bool>,
+    redirect_stage: Cell<u8>,
 }
 
 impl Policy {
@@ -215,8 +225,46 @@ impl Policy {
             document: uri.into(),
             probe,
             started: Cell::new(false),
+            redirect_stage: Cell::new(0),
         }
     }
+    fn redirect_fixture(&self) -> bool {
+        self.probe && self.document == REDIRECT_A
+    }
+
+    fn navigation(&self, request: &webkit6::URIRequest, redirect: bool) -> bool {
+        if !self.redirect_fixture() {
+            return !redirect && self.request(request, true);
+        }
+        let before = self.redirect_stage.get();
+        let allowed = request.uri().is_some_and(|uri| {
+            self.redirect_navigation(&uri, redirect, request.http_method().as_deref())
+        });
+        if before == 5 && self.redirect_stage.get() == 6 {
+            println!("redirect-blocked");
+        }
+        allowed
+    }
+
+    fn redirect_navigation(&self, uri: &str, redirect: bool, method: Option<&str>) -> bool {
+        if !self.redirect_fixture() || method != Some("GET") {
+            return false;
+        }
+        let stage = self.redirect_stage.get();
+        let allowed = matches!(
+            (stage, uri, redirect),
+            (0, REDIRECT_A, false)
+                | (1, REDIRECT_START, false)
+                | (2, REDIRECT_HOP, true)
+                | (3, REDIRECT_C, true)
+                | (4, REDIRECT_BLOCK, false)
+        );
+        if allowed || (stage == 5 && uri == REDIRECT_FORBIDDEN && redirect) {
+            self.redirect_stage.set(stage + 1);
+        }
+        allowed
+    }
+
     fn request(&self, request: &webkit6::URIRequest, navigation: bool) -> bool {
         request.http_method().as_deref() == Some("GET")
             && request
@@ -224,6 +272,13 @@ impl Policy {
                 .is_some_and(|uri| self.accepts(&uri, navigation))
     }
     fn accepts(&self, uri: &str, navigation: bool) -> bool {
+        if self.redirect_fixture() {
+            return !navigation
+                && matches!(
+                    (self.redirect_stage.get(), uri),
+                    (1, REDIRECT_A) | (4, REDIRECT_C)
+                );
+        }
         if self.probe && self.document == PSL_PARENT && PSL_FRAMES.contains(&uri) {
             return self.started.get();
         }
@@ -261,7 +316,12 @@ impl Measurement {
     pub fn open(view: WebView, uri: String, filtered: bool) -> Self {
         let live = Rc::new(Cell::new(true));
         let state = live.clone();
-        view.connect_load_failed(move |_, _, _, _| {
+        let redirect = uri == REDIRECT_A;
+        view.connect_load_failed(move |_, _, failed_uri, _| {
+            if redirect && matches!(failed_uri, REDIRECT_BLOCK | REDIRECT_FORBIDDEN) {
+                // A denied redirect can emit a cancellation after the policy signal.
+                return true;
+            }
             if state.replace(false) {
                 println!("failed")
             }
@@ -288,7 +348,7 @@ impl Measurement {
         }
         view.connect_load_changed(move |_, event| {
             // The history controller waits for pageshow, including BFCache restores.
-            if !history && state.get() && event == webkit6::LoadEvent::Finished {
+            if !history && !redirect && state.get() && event == webkit6::LoadEvent::Finished {
                 println!("loaded")
             }
         });
@@ -340,6 +400,29 @@ impl Measurement {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn redirect_probe_enforces_exact_chain() {
+        let p = Policy::new(REDIRECT_A, true);
+        assert!(!p.redirect_navigation(REDIRECT_HOP, true, Some("GET")));
+        assert!(p.redirect_navigation(REDIRECT_A, false, Some("GET")));
+        assert!(p.accepts(REDIRECT_A, false));
+        assert!(!p.redirect_navigation(REDIRECT_START, false, Some("POST")));
+        assert!(p.redirect_navigation(REDIRECT_START, false, Some("GET")));
+        assert!(!p.redirect_navigation(REDIRECT_C, true, Some("GET")));
+        assert!(!p.redirect_navigation(REDIRECT_HOP, false, Some("GET")));
+        assert!(p.redirect_navigation(REDIRECT_HOP, true, Some("GET")));
+        assert!(p.redirect_navigation(REDIRECT_C, true, Some("GET")));
+        assert!(p.accepts(REDIRECT_C, false));
+        assert!(!p.accepts(REDIRECT_HOP, false));
+        assert!(p.redirect_navigation(REDIRECT_BLOCK, false, Some("GET")));
+        assert!(!p.redirect_navigation(REDIRECT_FORBIDDEN, true, Some("GET")));
+        assert_eq!(p.redirect_stage.get(), 6);
+        assert!(!p.accepts(REDIRECT_FORBIDDEN, false));
+        assert!(!p.redirect_navigation(REDIRECT_A, false, Some("GET")));
+        let ordinary = Policy::new(REDIRECT_A, false);
+        assert!(!ordinary.redirect_navigation(REDIRECT_A, false, Some("GET")));
+    }
+
     #[test]
     fn psl_probe_allows_only_exact_fixture_frames() {
         let p = Policy::new(PSL_PARENT, true);
